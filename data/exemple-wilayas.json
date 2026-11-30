@@ -1,0 +1,35 @@
+{
+  "_note": "Exemple pour « npm run build:exemple ». La vraie liste vient de la collection wilaya de Firebase.",
+  "wilayas": [
+    {
+      "code": "16",
+      "wilaya": "Alger",
+      "fraisDomicile": 500,
+      "fraisLiv": 350
+    },
+    {
+      "code": "09",
+      "wilaya": "Blida",
+      "fraisDomicile": 600,
+      "fraisLiv": 400
+    },
+    {
+      "code": "31",
+      "wilaya": "Oran",
+      "fraisDomicile": 800,
+      "fraisLiv": 500
+    },
+    {
+      "code": "25",
+      "wilaya": "Constantine",
+      "fraisDomicile": 800,
+      "fraisLiv": 500
+    },
+    {
+      "code": "11",
+      "wilaya": "Tamanrasset",
+      "fraisDomicile": 1600,
+      "fraisLiv": 1100
+    }
+  ]
+}

@@ -12,6 +12,7 @@ l'application sur Google Play.
 | `/produit/<id>/` | Fiche d'un soin (id = document de la collection `produit`) |
 | `/parfum/<id>/` | Fiche d'un parfum (id = document de la collection `Parfum`) |
 | `/test-peau/` | Test « Quel est mon type de peau ? » (8 questions, mêmes calculs que l'app) avec les soins adaptés du catalogue |
+| `/panier/` | Panier et commande sans compte (non indexée par Google) |
 | `/pharmaciens/` | Dr. Soumia et Dr. Fodil |
 | `/livraison/` | Livraison et paiement |
 | `/faq/` | Questions fréquentes |
@@ -84,3 +85,31 @@ Rien n'est cassé.
 - `src/site.css`, `src/site.js` : styles et comportements.
 - `src/img`, `src/fonts` : images, logos, polices PT Serif et Inter (hébergées sur le site).
 - `firebase.json` : configuration de l'hébergement.
+
+## Commande sans compte depuis le site
+
+Même circuit que l'invité de l'app, sans rien changer côté serveur :
+
+1. Le panier est gardé dans le navigateur (`localStorage`, clé `bellea.cart.v1`).
+2. À la validation, le site charge Firebase (uniquement à ce moment-là), se
+   connecte en **invité (connexion anonyme)**, écrit les coordonnées sur
+   `user/{uid}` (`nom`, `prenom`, `phone_number`, `willaya`, `commune`,
+   `isGuest: true`, `origine: "site"`), remplace les lignes `panierP` de ce
+   compte, puis appelle la Cloud Function **`createOrder`** (`deliveryType`,
+   `paymentMode: "À la livraison"`, `deliveryNote`, `promoCode` facultatif).
+3. `createOrder` recalcule prix, frais, stock et points, applique la limite de
+   2 commandes en attente par téléphone et le blocage des numéros. La commande
+   arrive dans l'admin et le logiciel PC avec le badge « Invité ».
+4. Le client voit seulement « Commande envoyée, n° … » : aucune liste de
+   commandes sur le site.
+
+Données lues à la construction : mode de vente (`TypeDeVente`), fractions
+(`FracValu` / `FractValu`), `marge`, `livraisonOfferte`, et la collection
+`wilaya` (`code`, `fraisDomicile`, `fraisLiv`). Les prix affichés sont
+indicatifs ; le total confirmé est celui renvoyé par `createOrder`.
+
+**Réglages Firebase à vérifier une fois :**
+- Authentication → Paramètres → Domaines autorisés : `bellea.store`,
+  `www.bellea.store`, `belleaapp.github.io`.
+- Si la clé API web est limitée par site (Google Cloud → Identifiants),
+  ajouter ces mêmes domaines.

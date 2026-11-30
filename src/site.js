@@ -195,3 +195,313 @@
 
   question();
 })();
+
+// ---------------------------------------------------------------------------
+// Panier (gardé dans le navigateur) et commande sans compte
+// ---------------------------------------------------------------------------
+const BelleaCart = (() => {
+  const KEY = 'bellea.cart.v1';
+  const read = () => {
+    try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+  };
+  const save = (items) => {
+    try { localStorage.setItem(KEY, JSON.stringify(items)); } catch { /* navigation privée stricte */ }
+    badge();
+    return items;
+  };
+  const count = () => read().reduce((n, x) => n + x.qty, 0);
+  function badge() {
+    const n = count();
+    document.querySelectorAll('.cart-link').forEach((a) => {
+      const c = a.querySelector('.cart-count');
+      c.textContent = n > 99 ? '99+' : String(n);
+      c.hidden = n === 0;
+      a.setAttribute('aria-label', a.dataset.label.replace('{n}', n));
+    });
+  }
+  function add(line) {
+    const items = read();
+    const key = `${line.k}:${line.id}:${line.f || 0}`;
+    const found = items.find((x) => x.key === key);
+    if (found) { found.qty = Math.min(20, found.qty + line.qty); Object.assign(found, { p: line.p, n: line.n, i: line.i, url: line.url }); }
+    else items.push({ ...line, key, qty: Math.min(20, line.qty) });
+    return save(items);
+  }
+  const setQty = (key, qty) => save(read().map((x) => (x.key === key ? { ...x, qty: Math.max(1, Math.min(20, qty)) } : x)));
+  const remove = (key) => save(read().filter((x) => x.key !== key));
+  const clear = () => save([]);
+  return { read, add, setQty, remove, clear, badge };
+})();
+
+(() => {
+  BelleaCart.badge();
+  addEventListener('storage', (e) => { if (e.key === 'bellea.cart.v1') BelleaCart.badge(); });
+
+  // Fiche produit : choix entier / fraction, quantité, ajout au panier
+  const form = document.getElementById('buy');
+  if (!form) return;
+  const item = JSON.parse(form.dataset.item);
+  const qty = form.querySelector('input[name="qty"]');
+  const priceMain = document.getElementById('price-main');
+  const priceMini = document.querySelector('.sticky-cta .price-mini');
+  const added = form.querySelector('.buy-added');
+  const current = () => form.querySelector('input[name="opt"]:checked') || form.querySelector('input[name="opt"]');
+  const fmtPrice = (n) => {
+    const txt = (priceMain && priceMain.firstChild && priceMain.firstChild.textContent) || '';
+    const cur = /دج/.test(txt) ? 'دج' : 'DA';
+    return `${Math.round(n).toLocaleString('fr-FR').replace(/[   ]/g, ' ')} ${cur}`;
+  };
+  function syncPrice() {
+    const o = current();
+    const p = Number(o.dataset.price);
+    if (priceMain && priceMain.firstChild) priceMain.firstChild.textContent = fmtPrice(p);
+    if (priceMain) priceMain.querySelector('s')?.toggleAttribute('hidden', Number(o.value) > 0);
+    if (priceMini) priceMini.textContent = fmtPrice(p * Math.max(1, Number(qty.value) || 1));
+  }
+  form.addEventListener('change', syncPrice);
+  form.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
+    qty.value = Math.max(1, Math.min(20, (Number(qty.value) || 1) + Number(b.dataset.step)));
+    syncPrice();
+  }));
+  qty.addEventListener('input', syncPrice);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const o = current();
+    const f = Number(o.value) || 0;
+    BelleaCart.add({
+      k: item.k, id: item.id, n: item.n, b: item.b, i: item.i, url: item.url, u: item.u, v: item.v, free: item.free,
+      f, fl: f ? o.dataset.label : '', p: Number(o.dataset.price), qty: Math.max(1, Math.min(20, Number(qty.value) || 1)),
+    });
+    added.hidden = false;
+    added.classList.remove('pop'); void added.offsetWidth; added.classList.add('pop');
+    if (innerWidth <= 900) added.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
+  syncPrice();
+})();
+
+(() => {
+  const root = document.getElementById('checkout');
+  const dataEl = document.getElementById('checkout-data');
+  if (!root || !dataEl) return;
+  const D = JSON.parse(dataEl.textContent);
+  const S = D.str;
+  const $ = (id) => document.getElementById(id);
+  const form = $('co-form');
+  const list = $('co-items');
+  const submit = $('co-submit');
+  const errBox = $('co-error');
+  const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const money = (n) => `${Math.round(n).toLocaleString('fr-FR').replace(/[   ]/g, ' ')} ${D.cur}`;
+  const normPhone = (v) => {
+    let d = String(v ?? '').replace(/\D/g, '');
+    if (d.startsWith('00213')) d = `0${d.slice(5)}`;
+    else if (d.startsWith('213') && d.length >= 12) d = `0${d.slice(3)}`;
+    return d;
+  };
+  const validPhone = (v) => /^0[567]\d{8}$/.test(normPhone(v));
+  const wilayaOf = (name) => D.wilayas.find((w) => w.nom === name) || null;
+
+  // Coordonnées gardées pour la prochaine commande (dans ce navigateur seulement).
+  const PROFILE = 'bellea.guest.v1';
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROFILE) || 'null');
+    if (saved) for (const k of ['prenom', 'nom', 'tel', 'wilaya', 'commune']) if (saved[k] && form[k]) form[k].value = saved[k];
+  } catch { /* rien */ }
+
+  function totals(items) {
+    const sub = items.reduce((n, x) => n + x.p * x.qty, 0);
+    const anyFree = items.some((x) => x.free);
+    const w = wilayaOf(form.wilaya.value);
+    const type = form.dlv.value;
+    const freeShip = anyFree || sub >= D.free;
+    const fee = freeShip ? 0 : w ? (type === 'À domicile' ? w.domicile : w.bureau) : null;
+    return { sub, fee, freeShip, total: sub + (fee || 0), w };
+  }
+
+  function render() {
+    const items = BelleaCart.read();
+    $('co-empty').hidden = items.length > 0;
+    $('co-grid').hidden = items.length === 0;
+    list.innerHTML = items.map((x) => `<li class="co-item">
+        <a class="co-img" href="${esc(x.url)}"><img src="${esc(x.i)}" alt="" width="72" height="72" loading="lazy"></a>
+        <div class="co-info">
+          <a href="${esc(x.url)}" class="co-name" dir="auto">${esc(x.n)}</a>
+          <span class="co-opt" dir="auto">${esc(x.f ? `${/pi[eè]ce/i.test(x.u) ? S.piece : S.fraction} : ${x.fl}` : '')}</span>
+          <div class="co-row">
+            <div class="stepper stepper-sm" role="group">
+              <button type="button" data-key="${esc(x.key)}" data-d="-1" aria-label="−">−</button>
+              <span aria-live="polite">${x.qty}</span>
+              <button type="button" data-key="${esc(x.key)}" data-d="1" aria-label="+">+</button>
+            </div>
+            <button type="button" class="co-remove" data-key="${esc(x.key)}">${S.remove}</button>
+          </div>
+        </div>
+        <span class="co-price">${money(x.p * x.qty)}</span>
+      </li>`).join('');
+    const t = totals(items);
+    $('sum-sub').textContent = money(t.sub);
+    $('sum-fee').textContent = t.freeShip ? S.feesFree : t.fee === null ? S.feesPending : money(t.fee);
+    $('sum-total').textContent = money(t.total);
+    const w = t.w;
+    root.querySelector('[data-fee="domicile"]').textContent = t.freeShip ? S.feesFree : w ? money(w.domicile) : '';
+    root.querySelector('[data-fee="bureau"]').textContent = t.freeShip ? S.feesFree : w ? money(w.bureau) : '';
+    const left = Math.max(0, D.free - t.sub);
+    $('co-free-bar').style.width = `${Math.min(100, (t.sub / D.free) * 100)}%`;
+    $('co-free-txt').textContent = t.freeShip ? S.freeOk : S.freeLeft.replace('{x}', money(left));
+  }
+
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-key]');
+    if (!b) return;
+    const items = BelleaCart.read();
+    const it = items.find((x) => x.key === b.dataset.key);
+    if (!it) return;
+    if (b.classList.contains('co-remove')) BelleaCart.remove(it.key);
+    else BelleaCart.setQty(it.key, it.qty + Number(b.dataset.d));
+    render();
+  });
+  form.addEventListener('change', render);
+  addEventListener('storage', (e) => { if (e.key === 'bellea.cart.v1') render(); });
+
+  function fieldError(id, msg) {
+    const box = root.querySelector(`[data-fld="${id}"]`);
+    const el = $(`${id}-err`);
+    if (!box || !el) return;
+    box.classList.toggle('bad', Boolean(msg));
+    el.hidden = !msg;
+    el.textContent = msg || '';
+    $(id).setAttribute('aria-invalid', msg ? 'true' : 'false');
+    if (msg) $(id).setAttribute('aria-describedby', `${id}-err`); else $(id).removeAttribute('aria-describedby');
+  }
+  const FIELDS = ['prenom', 'nom', 'tel', 'wilaya', 'commune'];
+  function checkField(id) {
+    const v = form[id].value.trim();
+    let msg = v ? '' : S.required;
+    if (!msg && id === 'tel' && !validPhone(v)) msg = S.badPhone;
+    if (!msg && id === 'wilaya' && !wilayaOf(v)) msg = S.required;
+    fieldError(id, msg);
+    return !msg;
+  }
+  /** Au clic sur « Valider » : tous les champs, puis le premier en erreur reçoit le focus. */
+  function validate() {
+    const first = FIELDS.filter((id) => !checkField(id))[0];
+    if (first) $(first).focus();
+    return !first;
+  }
+  // Un champ déjà signalé est revérifié quand on le quitte ou le corrige,
+  // sans jamais déplacer le focus (on peut toujours passer au champ suivant).
+  FIELDS.forEach((id) => ['blur', 'input', 'change'].forEach((ev) => $(id).addEventListener(ev, () => {
+    if (root.querySelector(`[data-fld="${id}"].bad`)) checkField(id);
+  })));
+
+  function showError(code, details = {}) {
+    const msg = (D.err[code] || D.err.internal).replace('{name}', details.name || '').replace('{available}', details.available ?? '');
+    errBox.textContent = msg;
+    errBox.hidden = false;
+    errBox.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  // Firebase chargé seulement au moment de commander (rien pour les autres visiteurs).
+  const V = '10.14.1';
+  const CDN = `https://www.gstatic.com/firebasejs/${V}/`;
+  let fb = null;
+  async function firebase() {
+    if (fb) return fb;
+    const [appM, authM, fsM, fnM] = await Promise.all(['app', 'auth', 'firestore', 'functions'].map((m) => import(`${CDN}firebase-${m}.js`)));
+    const app = appM.initializeApp(D.firebase);
+    fb = { app, authM, fsM, fnM, auth: authM.getAuth(app), db: fsM.getFirestore(app), fns: fnM.getFunctions(app) };
+    return fb;
+  }
+
+  /** Même circuit que l'app pour un invité : compte anonyme, profil, panier, createOrder. */
+  async function placeOrder(p, items) {
+    const { authM, fsM, fnM, auth, db, fns } = await firebase();
+    if (auth.authStateReady) await auth.authStateReady();
+    const user = auth.currentUser || (await authM.signInAnonymously(auth)).user;
+    const { doc, getDoc, setDoc, collection, query, where, getDocs, writeBatch, serverTimestamp } = fsM;
+    const userRef = doc(db, 'user', user.uid);
+    const snap = await getDoc(userRef);
+    const profile = {
+      uid: user.uid, isGuest: true, origine: 'site',
+      nom: p.nom, prenom: p.prenom, display_name: `${p.prenom} ${p.nom}`.trim(),
+      phone_number: normPhone(p.tel), willaya: p.wilaya, commune: p.commune,
+    };
+    if (!snap.exists()) Object.assign(profile, { email: '', created_time: serverTimestamp() });
+    await setDoc(userRef, profile, { merge: true });
+
+    // Panier : on remplace les lignes laissées par une tentative précédente.
+    const old = await getDocs(query(collection(db, 'panierP'), where('userId', '==', userRef)));
+    const batch = writeBatch(db);
+    old.forEach((d) => batch.delete(d.ref));
+    for (const x of items) {
+      const parfum = x.k === 'parfum';
+      batch.set(doc(collection(db, 'panierP')), {
+        userId: userRef,
+        [parfum ? 'parfumId' : 'productId']: doc(db, parfum ? 'Parfum' : 'produit', x.id),
+        quantity: x.qty,
+        typeDeVente: x.f ? 'Par fraction' : 'Produit entier',
+        volumePoid: x.f || x.v || 0,
+        unite: x.u || '',
+        nomP: x.n, marque: x.b || '', photoP: /^https?:/.test(x.i) ? x.i : '',
+        pprice: x.p,
+        origine: 'site',
+      });
+    }
+    batch.update(userRef, { panier: true });
+    await batch.commit();
+
+    const call = fnM.httpsCallable(fns, 'createOrder', { timeout: 30000 });
+    const res = await call({
+      deliveryType: p.dlv,
+      paymentMode: 'À la livraison',
+      deliveryNote: p.note,
+      ...(p.promo ? { promoCode: p.promo } : {}),
+    });
+    return res.data;
+  }
+
+  let busy = false;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    errBox.hidden = true;
+    const items = BelleaCart.read();
+    if (!items.length) { render(); return; }
+    if (!validate()) return;
+    const p = {
+      prenom: form.prenom.value.trim(), nom: form.nom.value.trim(), tel: form.tel.value.trim(),
+      wilaya: form.wilaya.value, commune: form.commune.value.trim(), dlv: form.dlv.value,
+      note: form.note.value.trim(), promo: form.promo.value.trim().toUpperCase(),
+    };
+    try { localStorage.setItem(PROFILE, JSON.stringify({ prenom: p.prenom, nom: p.nom, tel: p.tel, wilaya: p.wilaya, commune: p.commune })); } catch { /* rien */ }
+    busy = true;
+    submit.disabled = true;
+    submit.textContent = S.sending;
+    try {
+      const r = await placeOrder(p, items);
+      BelleaCart.clear();
+      $('co-grid').hidden = true;
+      $('co-empty').hidden = true;
+      const tel = normPhone(p.tel).replace(/^(\d{4})(\d{2})(\d{2})(\d{2})$/, '$1 $2 $3 $4');
+      $('done-p').textContent = S.okP.replace('{n}', r.orderNumber || '').replace('{tel}', tel);
+      $('done-total').textContent = S.okTotal.replace('{t}', money(Number(r.total) || 0));
+      const done = $('co-done');
+      done.hidden = false;
+      document.querySelector('.co-head')?.setAttribute('hidden', '');
+      scrollTo({ top: 0 });
+      done.focus();
+    } catch (err) {
+      const reason = err?.details?.reason || err?.customData?.reason
+        || (/network|unavailable|offline|failed to fetch|import/i.test(`${err?.code} ${err?.message}`) ? 'network' : 'internal');
+      showError(reason, err?.details || {});
+      if (reason === 'invalid-phone') fieldError('tel', S.badPhone);
+      console.error('Commande refusée :', err);
+    } finally {
+      busy = false;
+      submit.disabled = false;
+      submit.textContent = S.submit;
+    }
+  });
+
+  render();
+})();

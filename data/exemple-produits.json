@@ -21,7 +21,8 @@
       "points": 5,
       "description": "",
       "utilisation": "",
-      "ingredient": ""
+      "ingredient": "",
+      "livraisonOfferte": false
     },
     {
       "id": "exemple-eucerin-anti-pigment",
@@ -82,7 +83,19 @@
       "points": 20,
       "description": "",
       "utilisation": "",
-      "ingredient": ""
+      "ingredient": "",
+      "vente": "les-deux",
+      "fractions": [
+        {
+          "label": "5 ml",
+          "value": 5
+        },
+        {
+          "label": "10 ml",
+          "value": 10
+        }
+      ],
+      "marge": 1.3
     },
     {
       "id": "exemple-ysl-myslf",

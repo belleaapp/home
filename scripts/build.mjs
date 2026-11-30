@@ -36,6 +36,16 @@ const SITE = {
   cgu: 'https://belleaapp.github.io/CGU-et-la-Politique-de-Confidentialit-/',
   deleteAccount: 'https://belleaapp.github.io/Suppression-de-compte/',
   year: new Date().getFullYear(),
+  // Configuration web publique de Firebase (la même que l'app, lib/backend/firebase/firebase_config.dart).
+  // Ce n'est pas un secret : l'accès est protégé par les règles Firestore et la fonction createOrder.
+  firebase: {
+    apiKey: 'AIzaSyC2iMh411XqKJA5waFFUz9yNy7nxjCw-dc',
+    authDomain: 'dercomia-c300b.firebaseapp.com',
+    projectId: 'dercomia-c300b',
+    storageBucket: 'dercomia-c300b.firebasestorage.app',
+    messagingSenderId: '843006938493',
+    appId: '1:843006938493:web:ee7fcf12b1e0fd67d85014',
+  },
 };
 
 /** Lien Google Play avec la source (visible dans la Play Console > Acquisition). */
@@ -55,6 +65,7 @@ const FALLBACK_IMG = '/assets/img/bellea_pipette_b.svg';
 const productPath = (p) => `/${p.type === 'parfum' ? 'parfum' : 'produit'}/${encodeURIComponent(p.id)}/`;
 
 const icon = {
+  bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 8Z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>',
   pharmacist: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7.5" r="3.5"/><path d="M5 20.5c.6-3.6 3.4-6 7-6s6.4 2.4 7 6"/><path d="M12 15.5v3M10.5 17h3"/></svg>',
   globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5Z"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m8.8 12 2.2 2.2 4.3-4.4"/></svg>',
@@ -84,10 +95,13 @@ const icon = {
 // Catalogue
 // ---------------------------------------------------------------------------
 async function loadProducts() {
-  if (SAMPLE) {
-    const json = JSON.parse(await readFile(path.join(ROOT, 'data/exemple-produits.json'), 'utf8'));
-    return json.produits;
-  }
+  const list = SAMPLE
+    ? JSON.parse(await readFile(path.join(ROOT, 'data/exemple-produits.json'), 'utf8')).produits
+    : await loadFirestoreProducts();
+  return normalize(list);
+}
+
+async function loadFirestoreProducts() {
   const [soins, parfums] = await Promise.all([
     firestoreQuery('produit', [eq('disponible', true), eq('loyaltyProd', false)]),
     firestoreQuery('Parfum', [eq('disponible', true)]),
@@ -100,6 +114,7 @@ async function loadProducts() {
       effet: d.effetPrincipal, forme: d.forme, volume: d.VolumePoid, unite: d.unite,
       typeDePeau: d.TypeDePeau || [], points: d.fPoints,
       description: d.description, utilisation: d.utilisation, ingredient: d.ingredient,
+      ...saleFields(d),
     })),
     ...parfums.map((d) => ({
       id: d.id, type: 'parfum',
@@ -108,27 +123,84 @@ async function loadProducts() {
       version: d.VersionParfum, pourQui: d.pourQui, volume: d.VolumePoid, unite: d.unite,
       auMl: Array.isArray(d.FractValu) && d.FractValu.length > 0, points: d.fPoints,
       description: d.description, utilisation: d.utilisation, ingredient: d.ingredient,
+      ...saleFields(d),
     })),
   ];
+  return list;
+}
+
+function normalize(list) {
   return list
     .filter((p) => p.nom && Number(p.prix) > 0)
     .map((p) => ({
       ...p,
       nom: String(p.nom).trim(),
       marque: String(p.marque || '').trim(),
-      image: p.image && /^https?:\/\//.test(p.image) ? p.image : FALLBACK_IMG,
+      image: p.image && /^(https?:\/\/|\/assets\/)/.test(p.image) ? p.image : FALLBACK_IMG,
       prix: Number(p.prix),
       ancienPrix: Number(p.ancienPrix) || 0,
       points: Number(p.points) || 0,
       volume: Number(p.volume) || 0,
-    }));
+      vente: p.vente || 'entier',
+      fractions: p.fractions || [],
+      marge: Number(p.marge) || 1,
+    }))
+    // Un produit « fraction seulement » sans fraction utilisable ne peut pas être commandé ici.
+    .map((p) => (p.vente === 'fraction' && !p.fractions.length ? { ...p, vente: 'aucune' } : p));
+}
+
+// ---------------------------------------------------------------------------
+// Vente (mêmes règles que firebase/functions/order_rules.js)
+// ---------------------------------------------------------------------------
+/** « Par Fraction », « Les deux »… → entier | fraction | les-deux. Vide = entier. */
+function saleTypeOf(raw) {
+  const t = String(raw || '').trim().toLowerCase();
+  if (!t) return 'entier';
+  if (t.includes('deux')) return 'les-deux';
+  if (t.includes('fraction')) return 'fraction';
+  if (t.includes('entier')) return 'entier';
+  return 'les-deux';
+}
+const parseFraction = (label) => {
+  const n = parseFloat(String(label ?? '').replace(/[^0-9.]/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+function saleFields(d) {
+  const labels = d.FracValu || d.FractValu || [];
+  const fractions = (Array.isArray(labels) ? labels : [])
+    .map((label) => ({ label: String(label).trim(), value: parseFraction(label) }))
+    .filter((f) => f.value !== null && f.value < (Number(d.VolumePoid) || Infinity));
+  return {
+    vente: saleTypeOf(d.TypeDeVente),
+    fractions,
+    marge: d.marge,
+    livraisonOfferte: d.livraisonOfferte === true,
+    surCommande: d.surCommande === true,
+  };
+}
+
+/** Wilayas et tarifs de livraison (collection `wilaya`), triées par numéro. */
+async function loadWilayas() {
+  const rows = SAMPLE
+    ? JSON.parse(await readFile(path.join(ROOT, 'data/exemple-wilayas.json'), 'utf8')).wilayas
+    : await firestoreQuery('wilaya', []);
+  return rows
+    .filter((w) => String(w.wilaya || '').trim())
+    .map((w) => ({
+      code: String(w.code ?? '').trim(),
+      nom: String(w.wilaya).trim(),
+      domicile: Number(w.fraisDomicile) || 0,
+      bureau: Number(w.fraisLiv) || 0,
+    }))
+    .sort((a, b) => (parseInt(a.code, 10) || 99) - (parseInt(b.code, 10) || 99) || a.nom.localeCompare(b.nom, 'fr'));
 }
 
 const eq = (field, value) => ({ fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { booleanValue: value } } });
 
 async function firestoreQuery(collection, filters) {
   const url = `https://firestore.googleapis.com/v1/projects/${SITE.firebaseProject}/databases/(default)/documents:runQuery`;
-  const body = { structuredQuery: { from: [{ collectionId: collection }], where: filters.length > 1 ? { compositeFilter: { op: 'AND', filters } } : filters[0] } };
+  const where = filters.length > 1 ? { compositeFilter: { op: 'AND', filters } } : filters[0];
+  const body = { structuredQuery: { from: [{ collectionId: collection }], ...(where ? { where } : {}) } };
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`Firestore ${collection} : ${res.status} ${await res.text()}`);
   const rows = await res.json();
@@ -165,7 +237,7 @@ const playL = (lang, medium) => play(`${lang}-${medium}`);
 // ---------------------------------------------------------------------------
 // Mise en page commune
 // ---------------------------------------------------------------------------
-function layout({ lang, title, description, path: pagePath, body, current, image = '/assets/img/og.png', jsonld = '', bodyClass = '', appbar = true, alt = true }) {
+function layout({ lang, title, description, path: pagePath, body, current, image = '/assets/img/og.png', jsonld = '', bodyClass = '', appbar = true, alt = true, noindex = false }) {
   const t = T[lang];
   const other = t.otherLangCode;
   const canonical = SITE.url + loc(lang, pagePath);
@@ -182,7 +254,7 @@ function layout({ lang, title, description, path: pagePath, body, current, image
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${canonical}">
 ${alt ? LANGS.map((l) => `<link rel="alternate" hreflang="${l}" href="${SITE.url + loc(l, pagePath)}">`).join('\n') + `\n<link rel="alternate" hreflang="x-default" href="${SITE.url + pagePath}">` : ''}
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#ffffff">${noindex ? '\n<meta name="robots" content="noindex">' : ''}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Bellea">
 <meta property="og:locale" content="${t.ogLocale}">
@@ -213,6 +285,7 @@ ${jsonld}
       <a class="btn btn-primary nav-cta" href="${playL(lang, 'menu')}">${icon.download}${t.ctaHeader}</a>
     </nav>
     ${langLink}
+    <a class="cart-link" href="${loc(lang, '/panier/')}" aria-label="${esc(t.shop.cart)}" data-label="${esc(t.shop.cartLabel)}">${icon.bag}<span class="cart-count" hidden>0</span></a>
     <a class="btn btn-primary btn-small header-cta" href="${playL(lang, 'entete')}">${t.ctaHeader}</a>
     <button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav" aria-label="${t.menuOpen}" data-open="${t.menuOpen}" data-close="${t.menuClose}">${icon.menu}${icon.close}</button>
   </div>
@@ -546,6 +619,102 @@ function quizPage(lang, products) {
   return layout({ lang, title: Q.title, description: Q.desc, path: '/test-peau/', current: '/test-peau/', body, appbar: false });
 }
 
+function checkoutPage(lang, wilayas) {
+  const t = T[lang];
+  const S = t.shop;
+  const C = S.page;
+  const da = daFor(lang);
+  const data = {
+    lang, firebase: SITE.firebase, free: SITE.freeShipping,
+    cur: lang === 'ar' ? 'دج' : 'DA',
+    wilayas, play: playL(lang, 'commande-envoyee'),
+    str: { ...C, fraction: S.fraction, piece: S.piece }, err: S.errors,
+  };
+  const json = JSON.stringify(data).replace(/</g, '\\u003c');
+  const field = (id, label, input, hint = '') => `<div class="fld" data-fld="${id}">
+          <label for="${id}">${label}</label>
+          ${input}
+          ${hint ? `<small class="fld-hint">${hint}</small>` : ''}
+          <small class="fld-err" id="${id}-err" hidden></small>
+        </div>`;
+  const body = `
+<section class="page-head co-head">
+  <div class="wrap">
+    <h1>${C.h1}</h1>
+    <p>${C.sub}</p>
+  </div>
+</section>
+<section class="wrap co" id="checkout">
+  <div class="co-empty" id="co-empty" hidden>
+    ${icon.bag}
+    <p>${C.empty}</p>
+    <a class="btn btn-primary" href="${loc(lang, '/produits/')}">${C.browse}</a>
+  </div>
+
+  <div class="co-grid" id="co-grid">
+    <div class="co-main">
+      <h2>${C.itemsH}</h2>
+      <ul class="co-items" id="co-items" role="list"></ul>
+
+      <form id="co-form" novalidate>
+        <h2>${C.formH}</h2>
+        <div class="fld-grid">
+        ${field('prenom', C.prenom, '<input id="prenom" name="prenom" autocomplete="given-name" maxlength="60" required>')}
+        ${field('nom', C.nom, '<input id="nom" name="nom" autocomplete="family-name" maxlength="60" required>')}
+        ${field('tel', C.tel, '<input id="tel" name="tel" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0550 12 34 56" dir="ltr" required>', C.telHint)}
+        ${field('wilaya', C.wilaya, `<select id="wilaya" name="wilaya" class="select" required><option value="">${C.wilayaPh}</option>${wilayas.map((w) => `<option value="${esc(w.nom)}">${w.code ? `${esc(w.code.padStart(2, '0'))} · ` : ''}${esc(w.nom)}</option>`).join('')}</select>`)}
+        ${field('commune', C.commune, '<input id="commune" name="commune" autocomplete="address-level2" maxlength="80" required>')}
+        </div>
+
+        <h2>${C.deliveryH}</h2>
+        <div class="dlv" role="radiogroup">
+          <label class="dlv-opt"><input type="radio" name="dlv" value="À domicile" checked><span><b>${C.home}</b><em data-fee="domicile"></em></span></label>
+          <label class="dlv-opt"><input type="radio" name="dlv" value="Au bureau"><span><b>${C.office}</b><small>${C.officeHint}</small><em data-fee="bureau"></em></span></label>
+        </div>
+        ${field('note', C.note, `<input id="note" name="note" maxlength="200" placeholder="${esc(C.notePh)}">`)}
+        <details class="promo">
+          <summary>${C.promo}</summary>
+          ${field('promo', C.promo, '<input id="promo" name="promo" maxlength="30" autocomplete="off" dir="ltr" style="text-transform:uppercase">')}
+        </details>
+        <p class="co-pay">${icon.cash}${C.payment}</p>
+      </form>
+    </div>
+
+    <aside class="co-side">
+      <div class="co-sum">
+        <h2>${C.summaryH}</h2>
+        <dl>
+          <div><dt>${C.subtotal}</dt><dd id="sum-sub">—</dd></div>
+          <div><dt>${C.fees}</dt><dd id="sum-fee">${C.feesPending}</dd></div>
+          <div class="co-total"><dt>${C.total}</dt><dd id="sum-total">—</dd></div>
+        </dl>
+        <div class="co-free" id="co-free"><span class="bar"><span id="co-free-bar"></span></span><small id="co-free-txt"></small></div>
+        <div class="co-error" id="co-error" role="alert" hidden></div>
+        <button class="btn btn-primary btn-lg co-submit" type="submit" form="co-form" id="co-submit">${C.submit}</button>
+        <p class="co-note">${C.priceNote}</p>
+        <ul class="co-trust" role="list">${C.trust.map((x) => `<li>${icon.check}${x}</li>`).join('')}</ul>
+        <p class="co-note">${C.privacy}</p>
+      </div>
+    </aside>
+  </div>
+
+  <div class="co-done" id="co-done" hidden tabindex="-1">
+    <div class="co-done-mark">${icon.check}</div>
+    <h2 id="done-h">${C.okH}</h2>
+    <p id="done-p"></p>
+    <p id="done-total" class="co-done-total"></p>
+    <div class="co-done-app">
+      <div><strong>${C.okAppH}</strong><p>${C.okAppP}</p></div>
+      ${playButton(lang, 'commande-envoyee', t.ctaHeader, 'btn-light')}
+    </div>
+    <a class="link" href="${loc(lang, '/produits/')}">${C.okNew}</a>
+  </div>
+  <noscript><p>${S.unavailable}</p></noscript>
+</section>
+<script type="application/json" id="checkout-data">${json}</script>`;
+  return layout({ lang, title: C.title, description: C.desc, path: '/panier/', current: '/panier/', body, appbar: false, noindex: true });
+}
+
 function pharmaciens(lang) {
   const P = T[lang].pages.pharmaciens;
   const body = `
@@ -648,6 +817,78 @@ function catalogue(lang, products) {
   return layout({ lang, title: C.title, description: C.desc, path: '/produits/', current: '/produits/', body });
 }
 
+/** Prix d'une fraction (même formule que createOrder) : arrondi 50 DA, 10 DA à la pièce. */
+const isPiece = (u) => /^(pi[eè]ce|pieces?|pc|pcs|unit[eé]s?)$/i.test(String(u || '').trim());
+function fractionPrice(p, fraction) {
+  const price = Number(p.prix); const vol = Number(p.volume); const m = Number(p.marge) || 1;
+  if (!(price > 0 && vol > 0 && fraction > 0)) return null;
+  const x = (price / vol) * fraction * m;
+  const step = isPiece(p.unite) ? 10 : 50;
+  return Math.max(step, Math.floor(x / step) * step);
+}
+
+/** Options de vente d'un produit : [{ f: fraction ou 0 pour entier, label, price }]. */
+function saleOptions(p, lang) {
+  const S = T[lang].shop;
+  const opts = [];
+  if (p.vente === 'entier' || p.vente === 'les-deux') {
+    opts.push({ f: 0, label: p.type === 'parfum' ? S.wholeParfum : S.whole, price: p.prix });
+  }
+  if (p.vente === 'fraction' || p.vente === 'les-deux') {
+    for (const fr of p.fractions) {
+      const price = fractionPrice(p, fr.value);
+      if (price) opts.push({ f: fr.value, label: fr.label, price });
+    }
+  }
+  return opts;
+}
+
+function buyBox(lang, p, appLink) {
+  const t = T[lang];
+  const S = t.shop;
+  const P = t.product;
+  const da = daFor(lang);
+  const opts = saleOptions(p, lang);
+  const buyIcons = [icon.shield, icon.refund, icon.truck, icon.cash];
+  const trust = `<ul>
+          ${P.buy.map((b, i) => `<li>${buyIcons[i]}${b}</li>`).join('\n          ')}
+        </ul>`;
+  if (!opts.length) {
+    return `<div class="buy">
+        <p class="buy-note">${S.unavailable}</p>
+        <a class="btn btn-primary btn-lg" ${appLink}>${icon.download}${P.cta}</a>
+        ${trust}
+      </div>`;
+  }
+  const data = {
+    k: p.type, id: p.id, n: fullName(p), b: p.marque, u: p.unite || '', v: p.volume || 0,
+    i: p.image.startsWith('/') ? BASE + p.image : p.image,
+    url: BASE + loc(lang, productPath(p)), free: p.livraisonOfferte === true,
+  };
+  const wholeOpt = opts.find((o) => o.f === 0);
+  const fracOpts = opts.filter((o) => o.f > 0);
+  const fracTitle = isPiece(p.unite) ? S.piece : S.fraction;
+  const chip = (o, i) => `<label class="opt"><input type="radio" name="opt" value="${o.f}" data-price="${o.price}" data-label="${esc(o.label)}"${i === 0 ? ' checked' : ''}><span><b dir="auto">${esc(o.label)}</b><em>${da(o.price)}</em></span></label>`;
+  return `<form class="buy" id="buy" data-item="${esc(JSON.stringify(data))}" data-added="${esc(S.added)}">
+        ${opts.length > 1 ? `<fieldset class="opts">
+          <legend class="visually-hidden">${S.chooseFraction}</legend>
+          ${wholeOpt ? chip(wholeOpt, 0) : ''}
+          ${fracOpts.length ? `<p class="opts-h">${fracTitle}</p><div class="opts-row">${fracOpts.map((o, i) => chip(o, wholeOpt ? i + 1 : i)).join('')}</div>` : ''}
+        </fieldset>` : `<input type="hidden" name="opt" value="${opts[0].f}" data-price="${opts[0].price}" data-label="${esc(opts[0].label)}">`}
+        <div class="buy-row">
+          <div class="stepper" role="group" aria-label="${S.qty}">
+            <button type="button" data-step="-1" aria-label="${S.minus}">−</button>
+            <input type="number" name="qty" value="1" min="1" max="20" inputmode="numeric" aria-label="${S.qty}">
+            <button type="button" data-step="1" aria-label="${S.plus}">+</button>
+          </div>
+          <button class="btn btn-primary btn-lg" type="submit">${icon.bag}${S.add}</button>
+        </div>
+        <p class="buy-added" role="status" hidden>${icon.check}<span>${S.added}</span><a class="link" href="${loc(lang, '/panier/')}">${S.viewCart}</a></p>
+        <a class="buy-app" ${appLink}>${S.orApp}</a>
+        ${trust}
+      </form>`;
+}
+
 function productPage(lang, p, all) {
   const t = T[lang];
   const P = t.product;
@@ -685,14 +926,9 @@ function productPage(lang, p, all) {
       <p class="product-brand" dir="auto">${esc(p.marque)}</p>
       <h1 dir="auto">${esc(p.nom)}</h1>
       ${tags.filter(Boolean).length ? `<div class="tags">${tags.filter(Boolean).map((x) => `<span class="tag" dir="auto">${esc(x)}</span>`).join('')}</div>` : ''}
-      <p class="price">${da(p.prix)}${promo ? ` <s>${da(p.ancienPrix)}</s>` : ''}</p>
+      <p class="price" id="price-main">${da(p.prix)}${promo ? ` <s>${da(p.ancienPrix)}</s>` : ''}</p>
       ${p.points > 0 ? `<p class="points">${icon.star}${P.points(Math.round(p.points))}</p>` : ''}
-      <div class="buy">
-        <a class="btn btn-primary btn-lg" ${appLink}>${icon.download}${P.cta}</a>
-        <ul>
-          ${P.buy.map((b, i) => `<li>${buyIcons[i]}${b}</li>`).join('\n          ')}
-        </ul>
-      </div>
+      ${buyBox(lang, p, appLink)}
       ${text ? `<div class="product-text">${text}</div>` : ''}
       <div class="ask">${icon.chat}<div><strong>${P.askT}</strong><p>${P.askD}</p></div></div>
     </div>
@@ -705,8 +941,10 @@ ${more.length ? `<section class="section section-cream">
   </div>
 </section>` : ''}
 <div class="sticky-cta">
-  <span class="price-mini">${da(p.prix)}</span>
-  <a class="btn btn-primary" ${appLink}>${P.ctaShort}</a>
+  <span class="price-mini">${da(saleOptions(p, lang)[0]?.price ?? p.prix)}</span>
+  ${saleOptions(p, lang).length
+    ? `<button class="btn btn-primary" type="submit" form="buy">${icon.bag}${t.shop.add}</button>`
+    : `<a class="btn btn-primary" ${appLink}>${P.ctaShort}</a>`}
 </div>`;
 
   return layout({
@@ -777,7 +1015,9 @@ function assetHash(assetPath) {
   hashCache.set(assetPath, h);
   return h;
 }
-const withVersions = (html) => html.replace(/\/(assets\/[\w./-]+\.(?:webp|png|svg|jpg|css|js|woff2))(?![\w?])/g,
+// Les polices ne sont pas versionnées : le CSS les appelle sans empreinte, et le
+// préchargement doit utiliser exactement la même adresse (sinon double téléchargement).
+const withVersions = (html) => html.replace(/\/(assets\/[\w./-]+\.(?:webp|png|svg|jpg|css|js))(?![\w?])/g,
   (m, asset) => { const h = assetHash(asset); return h ? `${m}?v=${h}` : m; });
 
 async function write(rel, content) {
@@ -791,6 +1031,7 @@ async function write(rel, content) {
 }
 
 async function main() {
+  const wilayas = await loadWilayas();
   const products = (await loadProducts())
     .map((p) => ({ ...p, nom: p.nom.replace(/ %/g, '\u00a0%') })) // « 7 % » ne se coupe jamais en fin de ligne
     .sort((a, b) => a.marque.localeCompare(b.marque, 'fr') || a.nom.localeCompare(b.nom, 'fr'));
@@ -812,6 +1053,7 @@ async function main() {
     await write(`${dir}produits/index.html`, catalogue(lang, products));
     await write(`${dir}pharmaciens/index.html`, pharmaciens(lang));
     await write(`${dir}test-peau/index.html`, quizPage(lang, products));
+    await write(`${dir}panier/index.html`, checkoutPage(lang, wilayas));
     await write(`${dir}livraison/index.html`, livraison(lang));
     await write(`${dir}faq/index.html`, faqPage(lang));
     for (const p of products) await write(`${dir}${productPath(p).slice(1)}index.html`, productPage(lang, p, products));

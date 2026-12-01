@@ -25,21 +25,19 @@
     addEventListener('pageshow', () => setMenu(false));
   }
 
-  // Barre « Installer » (mobile) : apparaît quand le bouton principal du haut
-  // n'est plus visible, pour ne jamais afficher deux fois le même appel.
-  const appbar = document.getElementById('appbar');
-  if (appbar) {
-    const setBar = (show) => {
-      appbar.classList.toggle('show', show);
-      appbar.setAttribute('aria-hidden', String(!show));
-      appbar.querySelector('a').tabIndex = show ? 0 : -1;
-    };
-    const heroCta = document.querySelector('[data-hero-cta]');
-    if (heroCta && 'IntersectionObserver' in window) {
-      new IntersectionObserver(([e]) => setBar(!e.isIntersecting && e.boundingClientRect.top < 0)).observe(heroCta);
-    } else {
-      setBar(true);
-    }
+  // Bandeau « Installer l'app » en haut, sur téléphone. Fermé, il ne revient
+  // pas avant 7 jours (comme les bandeaux d'app des grandes boutiques).
+  const banner = document.getElementById('smartbanner');
+  if (banner) {
+    const KEY = 'bellea.banner.v1';
+    let closedAt = 0;
+    try { closedAt = Number(localStorage.getItem(KEY)) || 0; } catch { /* rien */ }
+    const standalone = matchMedia('(display-mode: standalone)').matches;
+    if (!standalone && matchMedia('(max-width: 700px)').matches && Date.now() - closedAt > 7 * 864e5) banner.hidden = false;
+    banner.querySelector('.sb-close').addEventListener('click', () => {
+      banner.hidden = true;
+      try { localStorage.setItem(KEY, String(Date.now())); } catch { /* rien */ }
+    });
   }
 
   // Carrousels produits : flèches (ordinateur), sens inversé en arabe
@@ -71,49 +69,87 @@
     });
   }
 
-  // Catalogue : filtres côté navigateur (toutes les fiches sont déjà dans la page)
+  // Catalogue : filtres côté navigateur (toutes les fiches sont déjà dans la page).
+  // Les mêmes filtres que l'app (marque, objectif, peau, promotions), repris dans
+  // l'adresse : les raccourcis de l'accueil et du test de peau y mènent directement.
   const list = document.getElementById('catalogue');
   if (!list) return;
   const cards = [...list.querySelectorAll('.card')];
   const tabs = [...document.querySelectorAll('.tabs button')];
   const search = document.getElementById('q');
   const brand = document.getElementById('marque');
+  const effet = document.getElementById('effet');
+  const peau = document.getElementById('peau');
+  const promo = document.getElementById('promo');
   const count = document.getElementById('count');
   const empty = document.getElementById('empty');
   const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-  let type = new URLSearchParams(location.search).get('type') || 'soin';
+  const params = new URLSearchParams(location.search);
+  let type = params.get('type') === 'parfum' ? 'parfum' : 'soin';
+  const escHtml = (n) => n.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
-  function fillBrands() {
-    const current = brand.value;
-    const names = [...new Set(cards.filter((c) => c.dataset.type === type).map((c) => c.dataset.brand))].sort((a, b) => a.localeCompare(b, 'fr'));
-    brand.innerHTML = `<option value="">${list.dataset.all}</option>` + names.map((n) => `<option>${n.replace(/</g, '&lt;')}</option>`).join('');
-    if (names.includes(current)) brand.value = current;
+  function fill(select, values, allLabel) {
+    const current = select.value || select.dataset.want || '';
+    select.innerHTML = `<option value="">${escHtml(allLabel)}</option>` + values.map((n) => `<option>${escHtml(n)}</option>`).join('');
+    select.value = values.includes(current) ? current : '';
+    delete select.dataset.want;
+  }
+  function fillAll() {
+    const ofType = cards.filter((c) => c.dataset.type === type);
+    const uniq = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+    fill(brand, uniq(ofType.map((c) => c.dataset.brand)), list.dataset.all);
+    fill(effet, uniq(ofType.map((c) => c.dataset.effet)), effet.dataset.all);
+    fill(peau, uniq(ofType.flatMap((c) => (c.dataset.peau || '').split('|'))), peau.dataset.all);
+    // Pour les parfums, l'objectif et le type de peau n'ont pas de sens.
+    effet.closest('label').hidden = peau.closest('label').hidden = type === 'parfum';
   }
 
   function apply() {
     const q = norm(search.value.trim());
+    const on = promo.getAttribute('aria-pressed') === 'true';
     let shown = 0;
     for (const c of cards) {
-      const ok = c.dataset.type === type && (!brand.value || c.dataset.brand === brand.value) && (!q || c.dataset.search.includes(q));
+      const ok = c.dataset.type === type
+        && (!brand.value || c.dataset.brand === brand.value)
+        && (type === 'parfum' || !effet.value || c.dataset.effet === effet.value)
+        && (type === 'parfum' || !peau.value || (c.dataset.peau || '').split('|').includes(peau.value))
+        && (!on || c.dataset.promo === '1')
+        && (!q || c.dataset.search.includes(q));
       c.hidden = !ok;
       if (ok) shown++;
     }
     tabs.forEach((t) => t.setAttribute('aria-pressed', String(t.dataset.type === type)));
     count.textContent = shown === 1 ? list.dataset.one : list.dataset.many.replace('{n}', shown);
     empty.classList.toggle('show', shown === 0);
+    const u = new URLSearchParams();
+    if (type !== 'soin') u.set('type', type);
+    if (search.value.trim()) u.set('q', search.value.trim());
+    if (brand.value) u.set('marque', brand.value);
+    if (type === 'soin' && effet.value) u.set('effet', effet.value);
+    if (type === 'soin' && peau.value) u.set('peau', peau.value);
+    if (on) u.set('promo', '1');
+    const qs = u.toString();
+    history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
   }
 
+  search.value = params.get('q') || '';
+  brand.dataset.want = params.get('marque') || '';
+  effet.dataset.want = params.get('effet') || '';
+  peau.dataset.want = params.get('peau') || '';
+  promo.setAttribute('aria-pressed', String(params.get('promo') === '1'));
   tabs.forEach((t) => t.addEventListener('click', () => {
     type = t.dataset.type;
-    brand.value = '';
-    fillBrands();
+    brand.value = effet.value = peau.value = '';
+    fillAll();
     apply();
-    history.replaceState(null, '', type === 'soin' ? location.pathname : `?type=${type}`);
   }));
   search.addEventListener('input', apply);
-  brand.addEventListener('change', apply);
-  document.getElementById('reset').addEventListener('click', () => { search.value = ''; brand.value = ''; apply(); search.focus(); });
-  fillBrands();
+  [brand, effet, peau].forEach((el) => el.addEventListener('change', apply));
+  promo.addEventListener('click', () => { promo.setAttribute('aria-pressed', String(promo.getAttribute('aria-pressed') !== 'true')); apply(); });
+  document.getElementById('reset').addEventListener('click', () => {
+    search.value = ''; brand.value = effet.value = peau.value = ''; promo.setAttribute('aria-pressed', 'false'); apply(); search.focus();
+  });
+  fillAll();
   apply();
 })();
 
@@ -187,7 +223,8 @@
       <div class="grid quiz-grid">${picks.map((p) => `<a class="card" href="${esc(p.u)}">
         <div class="card-img"><img src="${esc(p.i)}" alt="${esc(p.n)}" loading="lazy" width="300" height="300"></div>
         <div class="card-body"><span class="card-brand" dir="auto">${esc(p.b)}</span><span class="card-name" dir="auto">${esc(p.n)}</span><span class="card-price">${esc(p.p)}</span></div>
-      </a>`).join('')}</div>` : ''}
+      </a>`).join('')}</div>
+      <p class="quiz-all"><a class="link" href="${esc(D.catalogue)}?peau=${encodeURIComponent(type)}">${esc(S.seeAll)}</a></p>` : ''}
       <p class="quiz-note">${esc(S.note)}</p>
       <button type="button" class="btn btn-small quiz-restart">${esc(S.restart)}</button>`;
     root.querySelector('.quiz-restart').addEventListener('click', () => { answers.length = 0; i = 0; question(); focusTitle(); });
@@ -212,12 +249,11 @@ const BelleaCart = (() => {
   const count = () => read().reduce((n, x) => n + x.qty, 0);
   function badge() {
     const n = count();
-    document.querySelectorAll('.cart-link').forEach((a) => {
-      const c = a.querySelector('.cart-count');
+    document.querySelectorAll('.cart-count').forEach((c) => {
       c.textContent = n > 99 ? '99+' : String(n);
       c.hidden = n === 0;
-      a.setAttribute('aria-label', a.dataset.label.replace('{n}', n));
     });
+    document.querySelectorAll('.cart-link').forEach((a) => a.setAttribute('aria-label', a.dataset.label.replace('{n}', n)));
   }
   function add(line) {
     const items = read();
@@ -236,6 +272,27 @@ const BelleaCart = (() => {
 (() => {
   BelleaCart.badge();
   addEventListener('storage', (e) => { if (e.key === 'bellea.cart.v1') BelleaCart.badge(); });
+
+  // Ajout rapide depuis une carte (bouton panier rond, comme dans l'app).
+  const toast = document.getElementById('toast');
+  let toastTimer;
+  const showToast = () => {
+    if (!toast) return;
+    toast.hidden = false;
+    toast.classList.remove('pop'); void toast.offsetWidth; toast.classList.add('pop');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 3500);
+  };
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.card-add');
+    if (!b) return;
+    e.preventDefault();
+    let item;
+    try { item = JSON.parse(b.dataset.item); } catch { return; }
+    BelleaCart.add({ ...item, fl: '', qty: 1 });
+    b.classList.remove('done'); void b.offsetWidth; b.classList.add('done');
+    showToast();
+  });
 
   // Fiche produit : choix entier / fraction, quantité, ajout au panier
   const form = document.getElementById('buy');
@@ -322,6 +379,7 @@ const BelleaCart = (() => {
     const items = BelleaCart.read();
     $('co-empty').hidden = items.length > 0;
     $('co-grid').hidden = items.length === 0;
+    root.syncBar?.();
     list.innerHTML = items.map((x) => `<li class="co-item">
         <a class="co-img" href="${esc(x.url)}"><img src="${esc(x.i)}" alt="" width="72" height="72" loading="lazy"></a>
         <div class="co-info">
@@ -348,6 +406,56 @@ const BelleaCart = (() => {
     const left = Math.max(0, D.free - t.sub);
     $('co-free-bar').style.width = `${Math.min(100, (t.sub / D.free) * 100)}%`;
     $('co-free-txt').textContent = t.freeShip ? S.freeOk : S.freeLeft.replace('{x}', money(left));
+    $('bar-total').textContent = money(t.total);
+    upsell(items, t, left);
+  }
+
+  // Livraison gratuite : quelques produits pour l'atteindre, sans gêner la commande
+  // (en dessous des articles, jamais entre le formulaire et le bouton).
+  function upsell(items, t, left) {
+    const box = $('co-upsell');
+    const inCart = new Set(items.map((x) => `${x.k}:${x.id}`));
+    const pool = (D.sugg || []).filter((p) => !inCart.has(`${p.k}:${p.id}`));
+    if (!items.length || t.freeShip || !pool.length) { box.hidden = true; return; }
+    // Les prix les plus proches de ce qui manque d'abord : un petit complément,
+    // pas un produit bien plus cher que la livraison économisée.
+    const picks = [...pool].sort((a, b) => Math.abs(a.p - left) - Math.abs(b.p - left)).slice(0, 6);
+    $('co-upsell-left').textContent = S.freeLeft.replace('{x}', money(left));
+    $('co-sugg').innerHTML = picks.map((p, i) => `<li class="sugg">
+        <a href="${esc(p.url)}" class="sugg-img"><img src="${esc(p.i)}" alt="" width="96" height="96" loading="lazy"></a>
+        <a href="${esc(p.url)}" class="sugg-name" dir="auto">${esc(p.n)}</a>
+        <span class="sugg-price">${money(p.p)}${p.o ? ` <s>${money(p.o)}</s>` : ''}</span>
+        <button type="button" class="btn btn-small sugg-add" data-i="${i}" aria-label="${esc(S.quickAdd.replace('{name}', p.n))}">${esc(S.upsellAdd)}</button>
+      </li>`).join('');
+    box.picks = picks;
+    box.hidden = false;
+  }
+  $('co-sugg').addEventListener('click', (e) => {
+    const b = e.target.closest('.sugg-add');
+    if (!b) return;
+    const p = $('co-upsell').picks[Number(b.dataset.i)];
+    if (!p) return;
+    const { o, ...item } = p;
+    BelleaCart.add({ ...item, fl: '', qty: 1 });
+    render();
+  });
+
+  // Téléphone : présenté comme dans l'app (0550 12 34 56) une fois saisi.
+  const fmtPhone = (v) => {
+    const d = normPhone(v);
+    return /^0[567]\d{8}$/.test(d) ? `${d.slice(0, 4)} ${d.slice(4, 6)} ${d.slice(6, 8)} ${d.slice(8)}` : v;
+  };
+  form.tel.addEventListener('blur', () => { form.tel.value = fmtPhone(form.tel.value.trim()); });
+  if (form.tel.value) form.tel.value = fmtPhone(form.tel.value);
+
+  // Téléphone : barre fixe « Total · Commander » tant que le vrai bouton n'est pas visible.
+  const bar = $('co-bar');
+  if (bar && 'IntersectionObserver' in window) {
+    let submitVisible = false;
+    const sync = () => { bar.hidden = submitVisible || $('co-grid').hidden || !matchMedia('(max-width: 900px)').matches; };
+    new IntersectionObserver(([e]) => { submitVisible = e.isIntersecting; sync(); }).observe(submit);
+    addEventListener('resize', sync);
+    root.syncBar = sync;
   }
 
   list.addEventListener('click', (e) => {
@@ -481,6 +589,7 @@ const BelleaCart = (() => {
       const r = await placeOrder(p, items);
       BelleaCart.clear();
       $('co-grid').hidden = true;
+      root.syncBar?.();
       $('co-empty').hidden = true;
       const tel = normPhone(p.tel).replace(/^(\d{4})(\d{2})(\d{2})(\d{2})$/, '$1 $2 $3 $4');
       $('done-p').textContent = S.okP.replace('{n}', r.orderNumber || '').replace('{tel}', tel);

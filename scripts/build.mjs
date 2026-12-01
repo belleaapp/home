@@ -65,6 +65,12 @@ const FALLBACK_IMG = '/assets/img/bellea_pipette_b.svg';
 const productPath = (p) => `/${p.type === 'parfum' ? 'parfum' : 'produit'}/${encodeURIComponent(p.id)}/`;
 
 const icon = {
+  cartPlus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.2 10.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L20.5 9"/><circle cx="9.5" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/><path d="M14 3.5v5M11.5 6h5"/></svg>',
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5V15h-5v5.5H5a1 1 0 0 1-1-1Z"/></svg>',
+  store: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5 5.5 4h13L20 9.5M4 9.5h16M4 9.5c0 1.4 1.1 2.5 2.7 2.5s2.6-1.1 2.6-2.5c0 1.4 1.1 2.5 2.7 2.5s2.7-1.1 2.7-2.5c0 1.4 1 2.5 2.6 2.5S20 10.9 20 9.5M5.5 12v8h13v-8"/></svg>',
+  flower: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="2.2"/><path d="M12 6.8c0-2 1-3.3 2.4-3.3s2.3 1.6 1.4 3.2c1.8-.6 3.2.4 3 1.9-.2 1.5-1.8 2.2-3.6 1.6 1.2 1.4.9 3.2-.6 3.6S12 13.2 12 11.2c0 2-1.2 2.9-2.6 2.6s-1.8-2.2-.6-3.6c-1.8.6-3.4-.1-3.6-1.6s1.2-2.5 3-1.9c-.9-1.6 0-3.2 1.4-3.2S12 4.8 12 6.8Z"/><path d="M12 14v6.5M12 18c-1.5-1.8-3.5-2.3-5-2 .4 2 2.4 3.2 5 3M12 18c1.5-1.8 3.5-2.3 5-2-.4 2-2.4 3.2-5 3"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.7-3.8 3.4-6 7-6s6.3 2.2 7 6"/><path d="m15.5 4.5 4 4M19.5 4.5l-4 4"/></svg>',
   bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 8Z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>',
   pharmacist: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7.5" r="3.5"/><path d="M5 20.5c.6-3.6 3.4-6 7-6s6.4 2.4 7 6"/><path d="M12 15.5v3M10.5 17h3"/></svg>',
   globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5Z"/></svg>',
@@ -237,12 +243,14 @@ const playL = (lang, medium) => play(`${lang}-${medium}`);
 // ---------------------------------------------------------------------------
 // Mise en page commune
 // ---------------------------------------------------------------------------
-function layout({ lang, title, description, path: pagePath, body, current, image = '/assets/img/og.png', jsonld = '', bodyClass = '', appbar = true, alt = true, noindex = false }) {
+function layout({ lang, title, description, path: pagePath, body, current, image = '/assets/img/og.png', jsonld = '', bodyClass = '', bar = 'tabs', alt = true, noindex = false }) {
   const t = T[lang];
   const other = t.otherLangCode;
   const canonical = SITE.url + loc(lang, pagePath);
   const ogImage = image.startsWith('http') ? image : SITE.url + image;
-  const classes = [bodyClass, appbar ? 'has-appbar' : ''].filter(Boolean).join(' ');
+  const classes = [bodyClass, bar === 'tabs' ? 'has-tabbar' : ''].filter(Boolean).join(' ');
+  const tabIcons = { conseil: icon.chat, boutique: icon.store, parfum: icon.flower, panier: icon.bag };
+  const tabCurrent = { '/test-peau/': 'conseil', '/produits/': 'boutique', '/panier/': 'panier' }[current] || '';
   const navLinks = t.nav.map(([href, label]) => `<a href="${loc(lang, href)}"${current === href ? ' aria-current="page"' : ''}>${label}</a>`).join('\n      ');
   const langLink = alt ? `<a class="lang-switch" href="${loc(other, pagePath)}" hreflang="${other}" lang="${other}">${t.otherLang}</a>` : '';
   return `<!doctype html>
@@ -273,6 +281,12 @@ ${jsonld}
 </head>
 <body${classes ? ` class="${classes}"` : ''}>
 <a class="skip" href="#contenu">${t.skip}</a>
+<div class="smartbanner" id="smartbanner" hidden>
+  <button class="sb-close" type="button" aria-label="${esc(t.banner.close)}">${icon.close}</button>
+  <img src="/assets/img/app-icon.png" alt="" width="44" height="44">
+  <div class="sb-text"><strong>${t.banner.t}</strong><span>${t.banner.d}</span></div>
+  <a class="btn btn-primary btn-small" href="${playL(lang, 'bandeau')}">${t.banner.btn}</a>
+</div>
 <header class="site-header">
   <div class="wrap">
     <a class="brand" href="${loc(lang, '/')}" aria-label="${esc(t.home)}">
@@ -325,11 +339,10 @@ ${body}
     </div>
   </div>
 </footer>
-${appbar ? `<div class="appbar" id="appbar" aria-hidden="true">
-  <img src="/assets/img/favicon.png" alt="" width="40" height="40">
-  <div><strong>${t.sticky.title}</strong><span>${t.sticky.sub}</span></div>
-  <a class="btn btn-primary" href="${playL(lang, 'barre-mobile')}" tabindex="-1">${t.sticky.btn}</a>
-</div>` : ''}
+${bar === 'tabs' ? `<nav class="tabbar" aria-label="${esc(t.tabbarLabel)}">
+  ${t.tabbar.map(([href, label, key]) => `<a href="${loc(lang, href)}" data-tab="${key}"${tabCurrent === key ? ' aria-current="page"' : ''}>${tabIcons[key]}<span>${label}</span>${key === 'panier' ? '<b class="cart-count" hidden>0</b>' : ''}</a>`).join('\n  ')}
+</nav>` : ''}
+<div class="toast" id="toast" role="status" aria-live="polite" hidden>${icon.check}<span>${t.toast.added}</span><a href="${loc(lang, '/panier/')}">${t.toast.link}</a></div>
 <script src="/assets/site.js" defer></script>
 </body>
 </html>
@@ -376,19 +389,41 @@ function subtitle(p) {
   return p.effet || '';
 }
 
+function cardItem(p, lang) {
+  return {
+    k: p.type, id: p.id, n: fullName(p), b: p.marque, u: p.unite || '', v: p.volume || 0,
+    i: p.image.startsWith('/') ? BASE + p.image : p.image,
+    url: BASE + loc(lang, productPath(p)), free: p.livraisonOfferte === true,
+  };
+}
+/** Nom sans la marque quand il la répète (la marque est déjà écrite au-dessus). */
+const shortName = (p) => {
+  const n = p.nom.trim();
+  const m = p.marque.trim();
+  return m && norm(n).startsWith(norm(m) + ' ') ? n.slice(m.length).trim() : n;
+};
+const sellsWhole = (p) => p.vente === 'entier' || p.vente === 'les-deux';
+
 function card(p, lang, eager = false) {
   const da = daFor(lang);
-  const search = norm([p.nom, p.marque, p.effet, p.version, p.pourQui].filter(Boolean).join(' '));
+  const S = T[lang].shop;
+  const search = norm([p.nom, p.marque, p.effet, p.version, p.pourQui, p.gamme].filter(Boolean).join(' '));
   const promo = p.ancienPrix > p.prix;
-  return `<a class="card" href="${loc(lang, productPath(p))}" data-type="${p.type}" data-brand="${esc(p.marque)}" data-search="${esc(search)}">
-  <div class="card-img">${promo ? `<span class="card-flag">−${Math.round((1 - p.prix / p.ancienPrix) * 100)}%</span>` : ''}<img src="${esc(p.image)}" alt="${esc(fullName(p))}"${eager ? '' : ' loading="lazy"'} width="300" height="300"></div>
-  <div class="card-body">
-    <span class="card-brand" dir="auto">${esc(p.marque)}</span>
-    <span class="card-name" dir="auto">${esc(p.nom)}</span>
-    ${subtitle(p) ? `<span class="card-sub" dir="auto">${esc(subtitle(p))}</span>` : ''}
-    <span class="card-price">${da(p.prix)}${promo ? ` <s>${da(p.ancienPrix)}</s>` : ''}</span>
-  </div>
-</a>`;
+  const add = sellsWhole(p)
+    ? `<button class="card-add" type="button" aria-label="${esc(S.quickAdd.replace('{name}', fullName(p)))}" data-item="${esc(JSON.stringify({ ...cardItem(p, lang), f: 0, p: p.prix }))}">${icon.cartPlus}</button>`
+    : '';
+  return `<article class="card" data-type="${p.type}" data-brand="${esc(p.marque)}" data-search="${esc(search)}" data-effet="${esc(p.effet || '')}" data-peau="${esc((p.typeDePeau || []).join('|'))}" data-promo="${promo ? 1 : 0}">
+  <a class="card-link" href="${loc(lang, productPath(p))}">
+    <div class="card-img">${promo ? `<span class="card-flag">−${Math.round((1 - p.prix / p.ancienPrix) * 100)}%</span>` : ''}${p.livraisonOfferte ? `<span class="card-free">${S.freeBadge}</span>` : ''}<img src="${esc(p.image)}" alt="${esc(fullName(p))}"${eager ? '' : ' loading="lazy"'} width="300" height="300"></div>
+    <div class="card-body">
+      <span class="card-brand" dir="auto">${esc(p.marque)}</span>
+      <span class="card-name" dir="auto">${esc(shortName(p))}</span>
+      ${subtitle(p) ? `<span class="card-sub" dir="auto">${esc(subtitle(p))}</span>` : ''}
+      <span class="card-price">${da(p.prix)}${promo ? ` <s>${da(p.ancienPrix)}</s>` : ''}</span>
+    </div>
+  </a>
+  ${add}
+</article>`;
 }
 
 /** Sélection variée pour les carrousels : promos d'abord, puis une marque après l'autre. */
@@ -448,17 +483,39 @@ function teamFull(lang) {
   </div>`;
 }
 
-const originIcons = [icon.pharmacist, icon.globe, icon.shield, icon.refund];
+const trustIcons = [icon.pharmacist, icon.globe, icon.cash, icon.truck, icon.refund, icon.user];
+const benefitIcons = [icon.star, icon.truck, icon.camera, icon.bell];
+const SKINS = ['Sèche', 'Grasse', 'Mixte', 'Normal'];
 
-// ---------------------------------------------------------------------------
-// Pages
-// ---------------------------------------------------------------------------
+/** Valeurs les plus fréquentes d'un champ, pour les raccourcis de l'accueil. */
+function topValues(list, get, n) {
+  const count = new Map();
+  for (const p of list) for (const v of [].concat(get(p) || [])) {
+    const k = String(v || '').trim();
+    if (k) count.set(k, (count.get(k) || 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fr')).slice(0, n).map(([k, c]) => [k, c]);
+}
+
+const searchForm = (lang, cls = '') => {
+  const S = T[lang].search;
+  return `<form class="search ${cls}" action="${loc(lang, '/produits/')}" method="get" role="search">
+  <label><span class="visually-hidden">${S.label}</span>${icon.search}<input name="q" type="search" placeholder="${esc(S.ph)}" autocomplete="off" enterkeyhint="search"></label>
+  <button class="btn btn-primary" type="submit">${S.btn}</button>
+</form>`;
+};
+
 function home(lang, products, qrSvg) {
   const t = T[lang];
   const H = t.home;
+  const cat = loc(lang, '/produits/');
+  const soinsAll = products.filter((p) => p.type === 'soin');
   const promos = products.filter((p) => p.ancienPrix > p.prix);
-  const soins = pickRail(products.filter((p) => p.type === 'soin'));
+  const soins = pickRail(soinsAll);
   const parfums = pickRail(products.filter((p) => p.type === 'parfum'));
+  const effets = topValues(soinsAll, (p) => p.effet, 8);
+  const skins = SKINS.filter((k) => soinsAll.some((p) => (p.typeDePeau || []).includes(k)));
+  const brands = topValues(products, (p) => p.marque, 14);
   const appJsonLd = `<script type="application/ld+json">${JSON.stringify({
     '@context': 'https://schema.org', '@type': 'MobileApplication', name: 'Bellea',
     operatingSystem: 'Android', applicationCategory: 'ShoppingApplication',
@@ -468,6 +525,7 @@ function home(lang, products, qrSvg) {
   const faqItems = t.faqHome.map((i) => t.faq[i]);
   const c = H.conseil.card;
   const steps = (arr) => `<ol>${arr.map(([s, note], i) => `<li><b>${i + 1}</b>${s}${note ? `<em>${note}</em>` : ''}</li>`).join('')}</ol>`;
+  const q = (k, v) => `${cat}?${k}=${encodeURIComponent(v)}`;
 
   const body = `
 <section class="hero">
@@ -475,11 +533,11 @@ function home(lang, products, qrSvg) {
     <div class="enter">
       <h1>${H.h1}</h1>
       <p class="hero-lead">${H.lead}</p>
+      ${searchForm(lang, 'hero-search')}
       <div class="hero-actions">
-        ${playButton(lang, 'hero', H.cta, 'btn-primary btn-lg', ' data-hero-cta')}
-        <a class="link" href="#produits">${H.ctaAlt}</a>
+        ${playButton(lang, 'hero', H.cta, 'btn-ghost', ' data-hero-cta')}
+        <span class="hero-note">${H.note}</span>
       </div>
-      <p class="hero-note">${H.note}</p>
       <ul class="chips" role="list">
         ${H.chips.map((ch) => `<li>${icon.check}${ch}</li>`).join('\n        ')}
       </ul>
@@ -492,32 +550,64 @@ function home(lang, products, qrSvg) {
   </div>
 </section>
 
+${effets.length || skins.length ? `<section class="needs" id="besoins" aria-labelledby="besoins-h">
+  <div class="wrap">
+    <h2 id="besoins-h" class="needs-h">${H.needs.h}</h2>
+    ${effets.length ? `<ul class="need-chips" role="list">
+      ${promos.length ? `<li><a class="need-promo" href="${cat}?promo=1">${t.catalogue.promo}</a></li>` : ''}
+      ${effets.map(([e]) => `<li><a href="${q('effet', e)}" dir="auto">${esc(e)}</a></li>`).join('\n      ')}
+    </ul>` : ''}
+    ${skins.length ? `<div class="skins">
+      <p class="skins-h">${H.needs.skin}</p>
+      <ul role="list">
+        ${skins.map((k) => `<li><a href="${q('peau', k)}">${icon.drop}<span>${esc(skinLabel(k, lang))}</span></a></li>`).join('\n        ')}
+        <li><a class="skin-quiz" href="${loc(lang, '/test-peau/')}">${icon.flask}<span>${H.needs.quiz}</span></a></li>
+      </ul>
+    </div>` : ''}
+  </div>
+</section>` : ''}
+
 <section class="rails" id="produits">
   <div class="wrap">
-    ${promos.length >= 2 ? rail({ lang, id: 'promos', h: H.promo.h, sub: H.promo.sub, link: loc(lang, '/produits/'), items: pickRail(promos), eager: true }) : ''}
-    ${rail({ lang, id: 'soins', h: H.soins.h, link: loc(lang, '/produits/'), items: soins, eager: promos.length < 2 })}
-    ${rail({ lang, id: 'parfums', h: H.parfums.h, sub: H.parfums.sub, link: loc(lang, '/produits/?type=parfum'), items: parfums })}
+    ${promos.length >= 2 ? rail({ lang, id: 'promos', h: H.promo.h, sub: H.promo.sub, link: `${cat}?promo=1`, items: pickRail(promos), eager: true }) : ''}
+    ${rail({ lang, id: 'soins', h: H.soins.h, link: cat, items: soins, eager: promos.length < 2 })}
+    ${rail({ lang, id: 'parfums', h: H.parfums.h, sub: H.parfums.sub, link: `${cat}?type=parfum`, items: parfums })}
   </div>
 </section>
 
-<section class="section section-cream" id="app">
+${brands.length > 2 ? `<section class="brands" aria-labelledby="marques-h">
   <div class="wrap">
-    <div class="section-head">
-      <div><h2>${H.app.h}</h2><p class="section-lead">${H.app.sub}</p></div>
+    <div class="rail-head"><h2 id="marques-h">${H.brands.h}</h2><a class="link-more" href="${cat}">${H.brands.all}${icon.chevron}</a></div>
+    <ul class="brand-list" role="list">
+      ${brands.map(([b]) => `<li><a href="${q('marque', b)}" dir="auto">${esc(b)}</a></li>`).join('\n      ')}
+    </ul>
+  </div>
+</section>` : ''}
+
+<section class="section trust" id="confiance">
+  <div class="wrap">
+    <h2>${H.trust.h}</h2>
+    <ul class="g-grid" role="list">
+      ${H.trust.items.map(([ti, d], i) => `<li>${trustIcons[i]}<strong>${ti}</strong><span>${d}</span></li>`).join('\n      ')}
+    </ul>
+  </div>
+</section>
+
+<section class="section" id="app">
+  <div class="wrap">
+    <div class="app-head">
+      <div>
+        <h2>${H.appPlus.h}</h2>
+        <p class="section-lead">${H.appPlus.sub}</p>
+      </div>
+      <ul class="benefits" role="list">
+        ${H.appPlus.benefits.map(([ti, d], i) => `<li>${benefitIcons[i]}<div><strong>${ti}</strong><span>${d}</span></div></li>`).join('\n        ')}
+      </ul>
     </div>
     <ul class="shots" role="list">
       ${H.app.shots.map(([img, cap, alt]) => `<li${HERO_SHOTS.includes(img) ? ' class="in-hero"' : ''}><figure>${phone(img, alt)}<figcaption>${cap}</figcaption></figure></li>`).join('\n      ')}
     </ul>
-    <div class="shots-cta">${playButton(lang, 'captures', H.cta, 'btn-primary btn-lg')}</div>
-  </div>
-</section>
-
-<section class="section origin" id="origine">
-  <div class="wrap">
-    <h2>${H.origin.h}</h2>
-    <ul class="g-grid" role="list">
-      ${H.origin.items.map(([ti, d], i) => `<li>${originIcons[i]}<strong>${ti}</strong><span>${d}</span></li>`).join('\n      ')}
-    </ul>
+    <div class="shots-cta">${playButton(lang, 'captures', H.cta, 'btn-primary btn-lg')}<span class="hero-note">${H.note}</span></div>
   </div>
 </section>
 
@@ -547,14 +637,6 @@ function home(lang, products, qrSvg) {
       <h3>${icon.calendar}${c.week}</h3>${steps(c.weekSteps)}
       <div class="routine-cta">${icon.cart}${c.cart}</div>
     </div>
-  </div>
-</section>
-
-<section class="strip">
-  <div class="wrap">
-    <ul class="strip-grid" role="list">
-      ${H.order.map(([ti, d], i) => `<li>${[icon.truck, icon.cash, icon.gift][i]}<div><strong>${ti}</strong><span>${d}</span></div></li>`).join('\n      ')}
-    </ul>
   </div>
 </section>
 
@@ -593,6 +675,7 @@ function quizPage(lang, products) {
   const data = {
     ...quizData(lang),
     play: playL(lang, 'test-peau'),
+    catalogue: BASE + loc(lang, '/produits/'),
     products: products
       .filter((p) => p.type === 'soin' && (p.typeDePeau || []).length)
       .map((p) => ({
@@ -616,10 +699,10 @@ function quizPage(lang, products) {
   </div>
 </section>
 <script type="application/json" id="quiz-data">${json}</script>`;
-  return layout({ lang, title: Q.title, description: Q.desc, path: '/test-peau/', current: '/test-peau/', body, appbar: false });
+  return layout({ lang, title: Q.title, description: Q.desc, path: '/test-peau/', current: '/test-peau/', body });
 }
 
-function checkoutPage(lang, wilayas) {
+function checkoutPage(lang, wilayas, products) {
   const t = T[lang];
   const S = t.shop;
   const C = S.page;
@@ -628,7 +711,10 @@ function checkoutPage(lang, wilayas) {
     lang, firebase: SITE.firebase, free: SITE.freeShipping,
     cur: lang === 'ar' ? 'دج' : 'DA',
     wilayas, play: playL(lang, 'commande-envoyee'),
-    str: { ...C, fraction: S.fraction, piece: S.piece }, err: S.errors,
+    str: { ...C, fraction: S.fraction, piece: S.piece, quickAdd: S.quickAdd }, err: S.errors,
+    // Suggestions pour atteindre la livraison gratuite : produits vendus entiers,
+    // promotions d'abord, une marque après l'autre (comme les carrousels).
+    sugg: pickRail(products.filter(sellsWhole), 40).map((p) => ({ ...cardItem(p, lang), f: 0, p: p.prix, o: p.ancienPrix > p.prix ? p.ancienPrix : 0 })),
   };
   const json = JSON.stringify(data).replace(/</g, '\\u003c');
   const field = (id, label, input, hint = '') => `<div class="fld" data-fld="${id}">
@@ -655,6 +741,11 @@ function checkoutPage(lang, wilayas) {
     <div class="co-main">
       <h2>${C.itemsH}</h2>
       <ul class="co-items" id="co-items" role="list"></ul>
+      <div class="co-upsell" id="co-upsell" hidden>
+        <h2>${C.upsellH}</h2>
+        <p class="co-upsell-left" id="co-upsell-left"></p>
+        <ul class="co-sugg" id="co-sugg" role="list"></ul>
+      </div>
 
       <form id="co-form" novalidate>
         <h2>${C.formH}</h2>
@@ -711,8 +802,12 @@ function checkoutPage(lang, wilayas) {
   </div>
   <noscript><p>${S.unavailable}</p></noscript>
 </section>
+<div class="co-bar" id="co-bar" hidden>
+  <div><small>${C.stickyTotal}</small><strong id="bar-total">—</strong></div>
+  <button class="btn btn-primary" type="submit" form="co-form">${C.submit}</button>
+</div>
 <script type="application/json" id="checkout-data">${json}</script>`;
-  return layout({ lang, title: C.title, description: C.desc, path: '/panier/', current: '/panier/', body, appbar: false, noindex: true });
+  return layout({ lang, title: C.title, description: C.desc, path: '/panier/', current: '/panier/', body, bar: 'none', noindex: true });
 }
 
 function pharmaciens(lang) {
@@ -802,7 +897,12 @@ function catalogue(lang, products) {
       <button type="button" data-type="parfum" aria-pressed="false">${C.parfums}</button>
     </div>
     <label class="field"><span class="visually-hidden">${C.searchLabel}</span>${icon.search}<input id="q" type="search" placeholder="${esc(C.search)}" autocomplete="off"></label>
-    <label><span class="visually-hidden">${C.brand}</span><select id="marque" class="select"><option value="">${C.allBrands}</option></select></label>
+    <div class="filters">
+      <button type="button" class="chip-toggle" id="promo" aria-pressed="false">${C.promo}</button>
+      <label><span class="visually-hidden">${C.brand}</span><select id="marque" class="select"><option value="">${C.allBrands}</option></select></label>
+      <label><span class="visually-hidden">${C.objectif}</span><select id="effet" class="select" data-all="${esc(C.allObjectifs)}"><option value="">${C.allObjectifs}</option></select></label>
+      <label><span class="visually-hidden">${C.peau}</span><select id="peau" class="select" data-all="${esc(C.allPeaux)}"><option value="">${C.allPeaux}</option></select></label>
+    </div>
   </div>
   <p class="count" id="count" aria-live="polite">${C.many.replace('{n}', products.length)}</p>
   <div class="grid" id="catalogue" style="margin-top:20px" data-one="${esc(C.one)}" data-many="${esc(C.many)}" data-all="${esc(C.allBrands)}">
@@ -949,7 +1049,7 @@ ${more.length ? `<section class="section section-cream">
 
   return layout({
     lang, title: `${fullName(p)} : ${da(p.prix)} | Bellea`,
-    description: desc, path: url, current: '/produits/', body, image: p.image, jsonld, bodyClass: 'has-sticky', appbar: false,
+    description: desc, path: url, current: '/produits/', body, image: p.image, jsonld, bodyClass: 'has-sticky', bar: 'none',
   });
 }
 
@@ -999,7 +1099,7 @@ ${urls.map((u) => `  <url><loc>${SITE.url}${u}</loc><lastmod>${today}</lastmod><
 const frenchSpaces = (html) => html.replace(/ ([?!:;%»])/g, ' $1').replace(/« /g, '« ');
 
 const withBase = (html) => !BASE ? html : html
-  .replace(/(href|src)="\/(?!\/)/g, `$1="${BASE}/`)
+  .replace(/(href|src|action)="\/(?!\/)/g, `$1="${BASE}/`)
   .replace(/(srcset="|, )\/assets\//g, `$1${BASE}/assets/`);
 
 // Empreinte du contenu dans l'adresse des fichiers (…/ecran.webp?v=3f2a9c1b) :
@@ -1053,7 +1153,7 @@ async function main() {
     await write(`${dir}produits/index.html`, catalogue(lang, products));
     await write(`${dir}pharmaciens/index.html`, pharmaciens(lang));
     await write(`${dir}test-peau/index.html`, quizPage(lang, products));
-    await write(`${dir}panier/index.html`, checkoutPage(lang, wilayas));
+    await write(`${dir}panier/index.html`, checkoutPage(lang, wilayas, products));
     await write(`${dir}livraison/index.html`, livraison(lang));
     await write(`${dir}faq/index.html`, faqPage(lang));
     for (const p of products) await write(`${dir}${productPath(p).slice(1)}index.html`, productPage(lang, p, products));

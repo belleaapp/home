@@ -65,6 +65,7 @@ const FALLBACK_IMG = '/assets/img/bellea_pipette_b.svg';
 const productPath = (p) => `/${p.type === 'parfum' ? 'parfum' : 'produit'}/${encodeURIComponent(p.id)}/`;
 
 const icon = {
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   cartPlus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.2 10.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L20.5 9"/><circle cx="9.5" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/><path d="M14 3.5v5M11.5 6h5"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5V15h-5v5.5H5a1 1 0 0 1-1-1Z"/></svg>',
   store: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5 5.5 4h13L20 9.5M4 9.5h16M4 9.5c0 1.4 1.1 2.5 2.7 2.5s2.6-1.1 2.6-2.5c0 1.4 1.1 2.5 2.7 2.5s2.7-1.1 2.7-2.5c0 1.4 1 2.5 2.6 2.5S20 10.9 20 9.5M5.5 12v8h13v-8"/></svg>',
@@ -201,6 +202,56 @@ async function loadWilayas() {
     .sort((a, b) => (parseInt(a.code, 10) || 99) - (parseInt(b.code, 10) || 99) || a.nom.localeCompare(b.nom, 'fr'));
 }
 
+/**
+ * Prestations de l'institut (rdvPublic/catalogue, publié par les fonctions rdv*).
+ * Lu une fois à la construction : les visiteurs n'en font aucune lecture.
+ * Ce document n'est lisible que par un compte connecté : on ouvre un compte
+ * anonyme le temps de la lecture, puis on le supprime.
+ * En cas d'échec, la page de rendez-vous renvoie vers l'app (le site se construit quand même).
+ */
+async function loadRdv() {
+  const clean = (c) => {
+    const modes = ['fixe', 'apartir', 'appel'];
+    const prestations = (Array.isArray(c && c.prestations) ? c.prestations : [])
+      .map((p) => {
+        const prix = Math.max(0, Math.round(Number(p.prix) || 0));
+        let prixMode = modes.includes(p.prixMode) ? p.prixMode : 'appel';
+        if (prixMode !== 'appel' && !prix) prixMode = 'appel';
+        return { nom: String(p.nom || '').trim(), duree: Number(p.duree) || 30, description: String(p.description || '').trim(), prixMode, prix: prixMode === 'appel' ? 0 : prix };
+      })
+      .filter((p) => p.nom);
+    return { ouvert: c && c.ouvert !== false, prestations, preavisMin: Number(c && c.preavisMin) || 60, horizonJours: Number(c && c.horizonJours) || 45 };
+  };
+  if (SAMPLE) return clean(JSON.parse(await readFile(path.join(ROOT, 'data/exemple-rdv.json'), 'utf8')));
+  const key = SITE.firebase.apiKey;
+  let token = null;
+  try {
+    const su = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${key}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ returnSecureToken: true }),
+    });
+    if (!su.ok) throw new Error(`connexion anonyme ${su.status}`);
+    token = (await su.json()).idToken;
+    const res = await fetch(`https://firestore.googleapis.com/v1/projects/${SITE.firebaseProject}/databases/(default)/documents/rdvPublic/catalogue`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (res.status === 404) { console.warn('Rendez-vous : rdvPublic/catalogue absent (enregistrer une fois les prestations dans le logiciel).'); return null; }
+    if (!res.ok) throw new Error(`rdvPublic/catalogue ${res.status}`);
+    return clean(decode((await res.json()).fields || {}));
+  } catch (e) {
+    console.warn(`Rendez-vous : prestations non lues (${e.message}). La page renverra vers l'app.`);
+    return null;
+  } finally {
+    if (token) {
+      fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${key}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken: token }),
+      }).catch(() => {});
+    }
+  }
+}
+/** Réservation en ligne ouverte avec au moins une prestation (fixé à la construction). */
+let RDV = null;
+const rdvOn = () => !!(RDV && RDV.ouvert && RDV.prestations.length);
+
 const eq = (field, value) => ({ fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { booleanValue: value } } });
 
 async function firestoreQuery(collection, filters) {
@@ -251,7 +302,8 @@ function layout({ lang, title, description, path: pagePath, body, current, image
   const classes = [bodyClass, bar === 'tabs' ? 'has-tabbar' : ''].filter(Boolean).join(' ');
   const tabIcons = { conseil: icon.chat, boutique: icon.store, parfum: icon.flower, panier: icon.bag };
   const tabCurrent = { '/test-peau/': 'conseil', '/produits/': 'boutique', '/panier/': 'panier' }[current] || '';
-  const navLinks = t.nav.map(([href, label]) => `<a href="${loc(lang, href)}"${current === href ? ' aria-current="page"' : ''}>${label}</a>`).join('\n      ');
+  const nav = rdvOn() ? [...t.nav.slice(0, 2), ['/rendez-vous/', t.rdv.nav], ...t.nav.slice(2)] : t.nav;
+  const navLinks = nav.map(([href, label]) => `<a href="${loc(lang, href)}"${current === href ? ' aria-current="page"' : ''}>${label}</a>`).join('\n      ');
   const langLink = alt ? `<a class="lang-switch" href="${loc(other, pagePath)}" hreflang="${other}" lang="${other}">${t.otherLang}</a>` : '';
   return `<!doctype html>
 <html lang="${lang}" dir="${t.dir}">
@@ -320,7 +372,7 @@ ${body}
       <div>
         <h2>${t.footer.site}</h2>
         <ul>
-          ${t.footer.links.map(([href, label]) => `<li><a href="${loc(lang, href)}">${label}</a></li>`).join('\n          ')}
+          ${(rdvOn() ? [...t.footer.links.slice(0, 3), ['/rendez-vous/', t.rdv.footer], ...t.footer.links.slice(3)] : t.footer.links).map(([href, label]) => `<li><a href="${loc(lang, href)}">${label}</a></li>`).join('\n          ')}
         </ul>
       </div>
       <div>
@@ -640,7 +692,7 @@ ${brands.length > 2 ? `<section class="brands" aria-labelledby="marques-h">
   </div>
 </section>
 
-<section class="section" id="questions">
+${rdvHome(lang)}<section class="section section-cream" id="questions">
   <div class="wrap faq-split">
     <div>
       <h2>${H.faq.h}</h2>
@@ -666,6 +718,144 @@ ${brands.length > 2 ? `<section class="brands" aria-labelledby="marques-h">
 </section>`;
 
   return layout({ lang, title: H.title, description: H.desc, path: '/', current: '/', body, jsonld: appJsonLd + faqJsonLd(faqItems) });
+}
+
+/** Prix d'une prestation, comme l'app : « 4 500 DA », « À partir de… », « Prix confirmé à l'appel ». */
+const prixLabel = (lang, p) => {
+  const R = T[lang].rdv;
+  return p.prixMode === 'appel' ? R.appel : R[p.prixMode].replace('{p}', daFor(lang)(p.prix));
+};
+const dureeLabel = (d) => (d < 60 ? `${d}\u00a0min` : `${Math.floor(d / 60)}\u00a0h${d % 60 ? `\u00a0${d % 60}` : ''}`);
+
+function prestaCard(lang, p, i, tag = 'button') {
+  const inner = `<span class="presta-top"><strong dir="auto">${esc(p.nom)}</strong><span class="presta-price">${prixLabel(lang, p)}</span></span>
+      ${p.description ? `<span class="presta-desc" dir="auto">${esc(p.description)}</span>` : ''}
+      <span class="presta-dur">${icon.clock}${dureeLabel(p.duree)}</span>`;
+  return tag === 'button'
+    ? `<li><button type="button" class="presta" data-i="${i}">${inner}</button></li>`
+    : `<li><a class="presta" href="${loc(lang, '/rendez-vous/')}?p=${encodeURIComponent(p.nom)}">${inner}</a></li>`;
+}
+
+/**
+ * Prise de rendez-vous à l'institut, en 4 étapes comme l'app (prestation, jour,
+ * heure, confirmation), sans compte.
+ * Lectures : prestations intégrées à la page (0) ; heures libres rdvPublic/dispo
+ * lues une fois quand une prestation est choisie (gardées 60 s) ; envoi par la
+ * fonction rdvReserver, qui revérifie tout.
+ */
+function rdvPage(lang) {
+  const t = T[lang];
+  const R = t.rdv;
+  const head = `<section class="page-head rdv-head">
+  <div class="wrap">
+    <h1>${R.h1}</h1>
+    <p>${R.lead}</p>
+  </div>
+</section>`;
+  if (!rdvOn()) {
+    const body = `${head}
+<section class="section" style="padding-top:0">
+  <div class="wrap">
+    <div class="callout rdv-closed">
+      <h2>${R.closedH}</h2>
+      <p>${R.closedP}</p>
+      ${playButton(lang, 'rendez-vous', R.closedBtn)}
+    </div>
+  </div>
+</section>`;
+    return layout({ lang, title: R.title, description: R.desc, path: '/rendez-vous/', current: '/rendez-vous/', body });
+  }
+  const data = {
+    lang, firebase: SITE.firebase, presta: RDV.prestations, preavisMin: RDV.preavisMin, horizonJours: RDV.horizonJours,
+    cur: lang === 'ar' ? 'دج' : 'DA', str: R, shop: BASE + loc(lang, '/produits/'),
+  };
+  const body = `${head}
+<section class="rdv" id="rdv" style="padding-bottom:clamp(48px,7vw,96px)">
+  <div class="wrap rdv-grid">
+    <div class="rdv-main">
+      <div class="rdv-mine" id="rdv-mine" hidden></div>
+      <div class="rdv-flow" id="rdv-flow">
+        <div class="rdv-progress">
+          <button type="button" class="rdv-back" id="rdv-back" hidden>${icon.chevron}<span>${R.back}</span></button>
+          <p id="rdv-step-label" aria-live="polite">${R.step.replace('{n}', 1).replace('{label}', R.steps[0])}</p>
+          <div class="rdv-bar"><i id="rdv-bar" style="width:25%"></i></div>
+        </div>
+        <p class="rdv-msg" id="rdv-msg" role="alert" hidden></p>
+
+        <div class="rdv-step" data-step="1">
+          <h2 tabindex="-1">${R.qPresta}</h2>
+          <ul class="presta-list" id="presta-list" role="list">
+            ${RDV.prestations.map((p, i) => prestaCard(lang, p, i)).join('\n            ')}
+          </ul>
+        </div>
+
+        <div class="rdv-step" data-step="2" hidden>
+          <h2 tabindex="-1">${R.qDay}</h2>
+          <div id="rdv-days" aria-busy="true"></div>
+        </div>
+
+        <div class="rdv-step" data-step="3" hidden>
+          <h2 tabindex="-1">${R.qHour}</h2>
+          <div id="rdv-hours"></div>
+        </div>
+
+        <form class="rdv-step" data-step="4" id="rdv-form" novalidate hidden>
+          <h2 tabindex="-1">${R.qCheck}</h2>
+          <dl class="rdv-recap" id="rdv-recap"></dl>
+          <p class="rdv-price-note" id="rdv-price-note" hidden></p>
+          <fieldset class="rdv-you">
+            <legend>${R.you}</legend>
+            <div class="fld-grid">
+              <div class="fld"><label for="r-prenom">${t.shop.page.prenom}</label><input id="r-prenom" name="prenom" autocomplete="given-name" required maxlength="40"><p class="fld-err" hidden></p></div>
+              <div class="fld"><label for="r-nom">${t.shop.page.nom}</label><input id="r-nom" name="nom" autocomplete="family-name" required maxlength="40"><p class="fld-err" hidden></p></div>
+              <div class="fld fld-wide"><label for="r-tel">${t.shop.page.tel}</label><input id="r-tel" name="tel" type="tel" inputmode="tel" autocomplete="tel" required placeholder="0550 12 34 56" maxlength="20" aria-describedby="r-tel-hint"><p class="fld-hint" id="r-tel-hint">${R.telHint}</p><p class="fld-err" hidden></p></div>
+              <div class="fld fld-wide"><label for="r-note">${R.note}</label><textarea id="r-note" name="note" rows="2" maxlength="300" placeholder="${esc(R.notePh)}"></textarea></div>
+            </div>
+          </fieldset>
+          <p class="rdv-notice">${icon.shield}<span>${R.notice}</span></p>
+          <button class="btn btn-primary btn-lg rdv-submit" id="rdv-submit" type="submit">${R.submit}</button>
+        </form>
+
+        <div class="rdv-done" id="rdv-done" hidden tabindex="-1"></div>
+      </div>
+    </div>
+    <aside class="rdv-side" aria-label="${esc(R.side)}">
+      <div class="rdv-sum">
+        <h2>${R.side}</h2>
+        <div id="rdv-sum"><p class="muted">${R.sideEmpty}</p></div>
+        <ul class="rdv-trust" role="list">${R.trust.map((x) => `<li>${icon.check}${x}</li>`).join('')}</ul>
+      </div>
+      <div class="rdv-app">
+        <img src="/assets/img/app-icon.png" alt="" width="44" height="44">
+        <div><strong>${R.okAppH}</strong><span>${R.okAppP}</span></div>
+        ${playButton(lang, 'rendez-vous', t.ctaHeader, 'btn-ghost btn-small')}
+      </div>
+    </aside>
+  </div>
+  <script type="application/json" id="rdv-data">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>
+  <noscript><div class="wrap"><p>${R.closedP}</p></div></noscript>
+</section>`;
+  return layout({ lang, title: R.title, description: R.desc, path: '/rendez-vous/', current: '/rendez-vous/', body, bar: 'none' });
+}
+
+/** Encart « Un soin à l'institut ? » de l'accueil (seulement si la réservation est ouverte). */
+function rdvHome(lang) {
+  if (!rdvOn()) return '';
+  const R = T[lang].rdv;
+  const list = RDV.prestations.slice(0, 4);
+  return `<section class="section rdv-home" id="institut">
+  <div class="wrap rdv-home-grid">
+    <div>
+      <h2>${R.home.h}</h2>
+      <p class="section-lead">${R.home.p}</p>
+      <a class="btn btn-primary" href="${loc(lang, '/rendez-vous/')}">${icon.calendar}${R.home.btn}</a>
+    </div>
+    <ul class="presta-list presta-mini" role="list">
+      ${list.map((p, i) => prestaCard(lang, p, i, 'a')).join('\n      ')}
+    </ul>
+  </div>
+</section>
+`;
 }
 
 function quizPage(lang, products) {
@@ -1083,7 +1273,7 @@ const assetlinks = JSON.stringify([{
 
 function sitemap(products) {
   const today = new Date().toISOString().slice(0, 10);
-  const paths = ['/', '/produits/', '/test-peau/', '/pharmaciens/', '/livraison/', '/faq/', ...products.map(productPath)];
+  const paths = ['/', '/produits/', '/test-peau/', ...(rdvOn() ? ['/rendez-vous/'] : []), '/pharmaciens/', '/livraison/', '/faq/', ...products.map(productPath)];
   const urls = LANGS.flatMap((l) => paths.map((p) => loc(l, p)));
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -1132,6 +1322,8 @@ async function write(rel, content) {
 
 async function main() {
   const wilayas = await loadWilayas();
+  RDV = await loadRdv();
+  console.log(rdvOn() ? `Rendez-vous : ${RDV.prestations.length} prestation(s) proposée(s).` : 'Rendez-vous : réservation en ligne fermée ou non publiée (la page renvoie vers l’app).');
   const products = (await loadProducts())
     .map((p) => ({ ...p, nom: p.nom.replace(/ %/g, '\u00a0%') })) // « 7 % » ne se coupe jamais en fin de ligne
     .sort((a, b) => a.marque.localeCompare(b.marque, 'fr') || a.nom.localeCompare(b.nom, 'fr'));
@@ -1156,6 +1348,7 @@ async function main() {
     await write(`${dir}panier/index.html`, checkoutPage(lang, wilayas, products));
     await write(`${dir}livraison/index.html`, livraison(lang));
     await write(`${dir}faq/index.html`, faqPage(lang));
+    await write(`${dir}rendez-vous/index.html`, rdvPage(lang));
     for (const p of products) await write(`${dir}${productPath(p).slice(1)}index.html`, productPage(lang, p, products));
   }
   await write('404.html', notFound('fr'));

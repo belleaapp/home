@@ -336,6 +336,71 @@ const BelleaCart = (() => {
   syncPrice();
 })();
 
+// ---------------------------------------------------------------------------
+// Commun à la commande et au rendez-vous : téléphone, coordonnées gardées dans
+// ce navigateur, Firebase chargé seulement au moment d'envoyer.
+// ---------------------------------------------------------------------------
+const BelleaGuest = (() => {
+  const normPhone = (v) => {
+    let d = String(v ?? '').replace(/\D/g, '');
+    if (d.startsWith('00213')) d = `0${d.slice(5)}`;
+    else if (d.startsWith('213') && d.length >= 12) d = `0${d.slice(3)}`;
+    return d;
+  };
+  const validPhone = (v) => /^0[567]\d{8}$/.test(normPhone(v));
+  /** Présenté comme dans l'app : 0550 12 34 56. */
+  const fmtPhone = (v) => {
+    const d = normPhone(v);
+    return validPhone(d) ? `${d.slice(0, 4)} ${d.slice(4, 6)} ${d.slice(6, 8)} ${d.slice(8)}` : v;
+  };
+
+  const KEY = 'bellea.guest.v1';
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null') || {}; } catch { return {}; } };
+  const remember = (patch) => { try { localStorage.setItem(KEY, JSON.stringify({ ...read(), ...patch })); } catch { /* rien */ } };
+
+  const V = '10.14.1';
+  const CDN = `https://www.gstatic.com/firebasejs/${V}/`;
+  let fb = null; // promesse partagée : un seul initializeApp même avec des appels simultanés
+  function firebase(config) {
+    fb = fb || (async () => {
+      const [appM, authM, fsM, fnM] = await Promise.all(['app', 'auth', 'firestore', 'functions'].map((m) => import(`${CDN}firebase-${m}.js`)));
+      const app = appM.initializeApp(config);
+      return { app, authM, fsM, fnM, auth: authM.getAuth(app), db: fsM.getFirestore(app), fns: fnM.getFunctions(app) };
+    })();
+    fb.catch(() => { fb = null; }); // réseau coupé : on pourra réessayer
+    return fb;
+  }
+  /** Compte anonyme (le même pour la commande et le rendez-vous), sans lecture Firestore. */
+  async function signIn(config) {
+    const f = await firebase(config);
+    if (f.auth.authStateReady) await f.auth.authStateReady();
+    const user = f.auth.currentUser || (await f.authM.signInAnonymously(f.auth)).user;
+    return { ...f, user };
+  }
+  /**
+   * Profil invité comme dans l'app (user/{uid}, isGuest). Écrit sans être relu :
+   * la date de création n'est ajoutée qu'à la première écriture de ce navigateur.
+   */
+  async function saveProfile(config, p) {
+    const f = await signIn(config);
+    const { doc, setDoc, serverTimestamp } = f.fsM;
+    const userRef = doc(f.db, 'user', f.user.uid);
+    const profile = {
+      uid: f.user.uid, isGuest: true, origine: 'site',
+      nom: p.nom, prenom: p.prenom, display_name: `${p.prenom} ${p.nom}`.trim(),
+      phone_number: normPhone(p.tel),
+      ...(p.wilaya ? { willaya: p.wilaya } : {}),
+      ...(p.commune ? { commune: p.commune } : {}),
+    };
+    const first = read().uid !== f.user.uid;
+    if (first) Object.assign(profile, { email: '', created_time: serverTimestamp() });
+    await setDoc(userRef, profile, { merge: true });
+    if (first) remember({ uid: f.user.uid });
+    return { ...f, userRef };
+  }
+  return { normPhone, validPhone, fmtPhone, read, remember, firebase, signIn, saveProfile };
+})();
+
 (() => {
   const root = document.getElementById('checkout');
   const dataEl = document.getElementById('checkout-data');
@@ -349,21 +414,14 @@ const BelleaCart = (() => {
   const errBox = $('co-error');
   const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const money = (n) => `${Math.round(n).toLocaleString('fr-FR').replace(/[   ]/g, ' ')} ${D.cur}`;
-  const normPhone = (v) => {
-    let d = String(v ?? '').replace(/\D/g, '');
-    if (d.startsWith('00213')) d = `0${d.slice(5)}`;
-    else if (d.startsWith('213') && d.length >= 12) d = `0${d.slice(3)}`;
-    return d;
-  };
-  const validPhone = (v) => /^0[567]\d{8}$/.test(normPhone(v));
+  const { normPhone, validPhone, fmtPhone } = BelleaGuest;
   const wilayaOf = (name) => D.wilayas.find((w) => w.nom === name) || null;
 
   // Coordonnées gardées pour la prochaine commande (dans ce navigateur seulement).
-  const PROFILE = 'bellea.guest.v1';
-  try {
-    const saved = JSON.parse(localStorage.getItem(PROFILE) || 'null');
-    if (saved) for (const k of ['prenom', 'nom', 'tel', 'wilaya', 'commune']) if (saved[k] && form[k]) form[k].value = saved[k];
-  } catch { /* rien */ }
+  {
+    const saved = BelleaGuest.read();
+    for (const k of ['prenom', 'nom', 'tel', 'wilaya', 'commune']) if (saved[k] && form[k]) form[k].value = saved[k];
+  }
 
   function totals(items) {
     const sub = items.reduce((n, x) => n + x.p * x.qty, 0);
@@ -441,10 +499,6 @@ const BelleaCart = (() => {
   });
 
   // Téléphone : présenté comme dans l'app (0550 12 34 56) une fois saisi.
-  const fmtPhone = (v) => {
-    const d = normPhone(v);
-    return /^0[567]\d{8}$/.test(d) ? `${d.slice(0, 4)} ${d.slice(4, 6)} ${d.slice(6, 8)} ${d.slice(8)}` : v;
-  };
   form.tel.addEventListener('blur', () => { form.tel.value = fmtPhone(form.tel.value.trim()); });
   if (form.tel.value) form.tel.value = fmtPhone(form.tel.value);
 
@@ -509,33 +563,10 @@ const BelleaCart = (() => {
     errBox.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 
-  // Firebase chargé seulement au moment de commander (rien pour les autres visiteurs).
-  const V = '10.14.1';
-  const CDN = `https://www.gstatic.com/firebasejs/${V}/`;
-  let fb = null;
-  async function firebase() {
-    if (fb) return fb;
-    const [appM, authM, fsM, fnM] = await Promise.all(['app', 'auth', 'firestore', 'functions'].map((m) => import(`${CDN}firebase-${m}.js`)));
-    const app = appM.initializeApp(D.firebase);
-    fb = { app, authM, fsM, fnM, auth: authM.getAuth(app), db: fsM.getFirestore(app), fns: fnM.getFunctions(app) };
-    return fb;
-  }
-
   /** Même circuit que l'app pour un invité : compte anonyme, profil, panier, createOrder. */
   async function placeOrder(p, items) {
-    const { authM, fsM, fnM, auth, db, fns } = await firebase();
-    if (auth.authStateReady) await auth.authStateReady();
-    const user = auth.currentUser || (await authM.signInAnonymously(auth)).user;
-    const { doc, getDoc, setDoc, collection, query, where, getDocs, writeBatch, serverTimestamp } = fsM;
-    const userRef = doc(db, 'user', user.uid);
-    const snap = await getDoc(userRef);
-    const profile = {
-      uid: user.uid, isGuest: true, origine: 'site',
-      nom: p.nom, prenom: p.prenom, display_name: `${p.prenom} ${p.nom}`.trim(),
-      phone_number: normPhone(p.tel), willaya: p.wilaya, commune: p.commune,
-    };
-    if (!snap.exists()) Object.assign(profile, { email: '', created_time: serverTimestamp() });
-    await setDoc(userRef, profile, { merge: true });
+    const { fsM, fnM, db, fns, userRef } = await BelleaGuest.saveProfile(D.firebase, p);
+    const { doc, collection, query, where, getDocs, writeBatch } = fsM;
 
     // Panier : on remplace les lignes laissées par une tentative précédente.
     const old = await getDocs(query(collection(db, 'panierP'), where('userId', '==', userRef)));
@@ -581,7 +612,7 @@ const BelleaCart = (() => {
       wilaya: form.wilaya.value, commune: form.commune.value.trim(), dlv: form.dlv.value,
       note: form.note.value.trim(), promo: form.promo.value.trim().toUpperCase(),
     };
-    try { localStorage.setItem(PROFILE, JSON.stringify({ prenom: p.prenom, nom: p.nom, tel: p.tel, wilaya: p.wilaya, commune: p.commune })); } catch { /* rien */ }
+    BelleaGuest.remember({ prenom: p.prenom, nom: p.nom, tel: p.tel, wilaya: p.wilaya, commune: p.commune });
     busy = true;
     submit.disabled = true;
     submit.textContent = S.sending;
@@ -613,4 +644,395 @@ const BelleaCart = (() => {
   });
 
   render();
+})();
+
+// ---------------------------------------------------------------------------
+// Rendez-vous à l'institut (mêmes 4 étapes que l'app, sans compte)
+// Lectures : prestations dans la page (0). Heures libres rdvPublic/dispo :
+// 1 lecture quand une prestation est choisie, gardée 60 s. Rien d'autre,
+// sauf si le serveur signale un changement (créneau pris, prestation retirée).
+// ---------------------------------------------------------------------------
+(() => {
+  const dataEl = document.getElementById('rdv-data');
+  if (!dataEl) return;
+  const D = JSON.parse(dataEl.textContent);
+  const S = D.str;
+  const $ = (id) => document.getElementById(id);
+  const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const { normPhone, validPhone, fmtPhone } = BelleaGuest;
+  const flow = $('rdv-flow');
+  const form = $('rdv-form');
+  const steps = [...flow.querySelectorAll('.rdv-step')];
+  const msg = $('rdv-msg');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const locale = D.lang === 'ar' ? 'ar-DZ-u-nu-latn' : 'fr-FR';
+
+  // ---- Heures de l'institut (Algérie, UTC+1 toute l'année), comme l'app.
+  const p2 = (n) => String(n).padStart(2, '0');
+  const toMin = (h) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(h || '')); return m ? +m[1] * 60 + +m[2] : null; };
+  const localNow = () => {
+    const d = new Date(Date.now() + 60 * 60000);
+    return { key: `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`, min: d.getUTCHours() * 60 + d.getUTCMinutes() };
+  };
+  const plusDays = (k, n) => {
+    const [y, m, d] = k.split('-').map(Number);
+    const x = new Date(Date.UTC(y, m - 1, d + n));
+    return `${x.getUTCFullYear()}-${p2(x.getUTCMonth() + 1)}-${p2(x.getUTCDate())}`;
+  };
+  const dateOf = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d, 12)); };
+  const fmt = (k, o) => new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...o }).format(dateOf(k));
+  const longDate = (k) => fmt(k, { weekday: 'long', day: 'numeric', month: 'long' });
+  const money = (n) => `${Math.round(n).toLocaleString('fr-FR').replace(/[   ]/g, ' ')} ${D.cur}`;
+  const prix = (p) => (p.prixMode === 'appel' ? S.appel : S[p.prixMode].replace('{p}', money(p.prix)));
+  const duree = (d) => (d < 60 ? `${d} min` : `${Math.floor(d / 60)} h${d % 60 ? ` ${d % 60}` : ''}`);
+  const hhmm = (h) => (D.lang === 'ar' ? h : h.replace(/^0(?=\d)/, '').replace(':', '\u00a0h\u00a0').replace(/\u00a0h\u00a000$/, '\u00a0h'));
+  const clockSvg = (document.querySelector('.presta-dur svg') || {}).outerHTML || '';
+
+  /** Heures de début possibles (créneaux libres consécutifs fusionnés), comme rdv_rules.js. */
+  function startTimes(dayK, free, dur) {
+    const now = localNow();
+    const list = [...free].sort((a, b) => toMin(a.h) - toMin(b.h));
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const start = toMin(list[i].h);
+      if (dayK < now.key || (dayK === now.key && start < now.min + D.preavisMin)) continue;
+      let total = list[i].d;
+      let end = start + list[i].d;
+      for (let j = i + 1; total < dur && j < list.length && toMin(list[j].h) === end; j++) { total += list[j].d; end += list[j].d; }
+      if (total >= dur) out.push(list[i]);
+    }
+    return out;
+  }
+
+  // ---- Firebase : chargé au premier contact avec la liste (téléchargement seul, aucune lecture).
+  const warm = () => { BelleaGuest.firebase(D.firebase).catch(() => {}); };
+  $('presta-list').addEventListener('pointerdown', warm, { once: true });
+  $('presta-list').addEventListener('focusin', warm, { once: true });
+
+  // ---- Heures libres : 1 lecture, gardée 60 s (même dans un autre onglet).
+  const DISPO = 'bellea.rdvDispo.v1';
+  let dispo = null;
+  async function loadDispo(force = false) {
+    if (!force) {
+      try {
+        const c = JSON.parse(sessionStorage.getItem(DISPO) || 'null');
+        if (c && Date.now() - c.at < 60000) return (dispo = c.days);
+      } catch { /* rien */ }
+    }
+    const f = await BelleaGuest.signIn(D.firebase);
+    const snap = await f.fsM.getDoc(f.fsM.doc(f.db, 'rdvPublic', 'dispo'));
+    const raw = (snap.exists() && snap.data().days) || {};
+    const days = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (Array.isArray(v)) days[k] = v.filter((x) => x && x.id && toMin(x.h) != null).map((x) => ({ id: String(x.id), h: x.h, d: Number(x.d) || 0 }));
+    }
+    try { sessionStorage.setItem(DISPO, JSON.stringify({ at: Date.now(), days })); } catch { /* rien */ }
+    return (dispo = days);
+  }
+  const dropDispo = () => { dispo = null; try { sessionStorage.removeItem(DISPO); } catch { /* rien */ } };
+
+  // ---- État et navigation entre étapes (le bouton retour du téléphone revient d'une étape).
+  const st = { step: 1, presta: null, day: null, slot: null };
+  function show(n, { push = true, focus = true } = {}) {
+    st.step = n;
+    steps.forEach((el) => { el.hidden = Number(el.dataset.step) !== n; });
+    $('rdv-done').hidden = true;
+    $('rdv-back').hidden = n === 1;
+    $('rdv-step-label').textContent = S.step.replace('{n}', n).replace('{label}', S.steps[n - 1]);
+    $('rdv-bar').style.width = `${n * 25}%`;
+    flow.querySelector('.rdv-progress').hidden = false;
+    summary();
+    if (push) history.pushState({ rdv: n }, '');
+    if (focus) {
+      const h = steps[n - 1].querySelector('h2');
+      const top = flow.getBoundingClientRect().top + scrollY - 90;
+      if (scrollY > top) scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+      h.focus({ preventScroll: true });
+    }
+  }
+  history.replaceState({ rdv: 1 }, '');
+  addEventListener('popstate', (e) => {
+    const n = e.state && e.state.rdv;
+    if (!n) return;
+    hideMsg();
+    show(Math.min(n, st.slot ? 4 : st.day ? 3 : st.presta ? 2 : 1), { push: false });
+  });
+  $('rdv-back').addEventListener('click', () => history.back());
+
+  const say = (text) => { msg.textContent = text; msg.hidden = false; };
+  const hideMsg = () => { msg.hidden = true; };
+
+  // ---- Récapitulatif (colonne de droite sur ordinateur, étape 4 partout).
+  function summary() {
+    const rows = [];
+    if (st.presta) rows.push([S.lPresta, esc(st.presta.nom), 1], [S.lPrice, prix(st.presta), 1]);
+    if (st.day) rows.push([S.lDate, longDate(st.day), 2]);
+    if (st.slot) rows.push([S.lHour, `${hhmm(st.slot.h)} · ${duree(st.presta.duree)}`, 3]);
+    $('rdv-sum').innerHTML = rows.length
+      ? `<dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd dir="auto">${v}</dd></div>`).join('')}</dl>`
+      : `<p class="muted">${S.sideEmpty}</p>`;
+    $('rdv-recap').innerHTML = rows.filter((r) => r[0] !== S.lPrice || st.presta).map(([k, v, step]) =>
+      `<div><dt>${k}</dt><dd dir="auto">${v}</dd>${k === S.lPrice ? '<span></span>' : `<button type="button" class="link rdv-edit" data-go="${step}">${S.edit}</button>`}</div>`).join('');
+    const note = $('rdv-price-note');
+    note.hidden = !st.presta || st.presta.prixMode === 'fixe';
+    if (st.presta) note.textContent = st.presta.prixMode === 'appel' ? S.priceCall : S.priceFrom;
+  }
+  $('rdv-recap').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-go]');
+    if (b) { hideMsg(); show(Number(b.dataset.go)); }
+  });
+
+  // ---- Étape 1 : prestation
+  function renderPrestas() {
+    $('presta-list').innerHTML = D.presta.map((p, i) => `<li><button type="button" class="presta" data-i="${i}">
+      <span class="presta-top"><strong dir="auto">${esc(p.nom)}</strong><span class="presta-price">${prix(p)}</span></span>
+      ${p.description ? `<span class="presta-desc" dir="auto">${esc(p.description)}</span>` : ''}
+      <span class="presta-dur">${clockSvg}${duree(p.duree)}</span></button></li>`).join('');
+  }
+  function pickPresta(p) {
+    st.presta = p; st.day = null; st.slot = null;
+    flow.querySelectorAll('.presta').forEach((b) => b.setAttribute('aria-pressed', String(D.presta[b.dataset.i] === p)));
+    hideMsg();
+    show(2);
+    renderDays();
+  }
+  $('presta-list').addEventListener('click', (e) => {
+    const b = e.target.closest('.presta');
+    if (b) pickPresta(D.presta[Number(b.dataset.i)]);
+  });
+
+  // ---- Étape 2 : jour (seulement les jours avec au moins une heure possible)
+  async function renderDays(force = false) {
+    const box = $('rdv-days');
+    box.setAttribute('aria-busy', 'true');
+    box.innerHTML = `<div class="rdv-loading"><span></span><span></span><span></span><p>${S.loading}</p></div>`;
+    try { await loadDispo(force); } catch (e) {
+      console.error(e);
+      box.removeAttribute('aria-busy');
+      box.innerHTML = `<div class="rdv-empty"><p>${S.errors.dispo}</p><button type="button" class="btn btn-primary" data-retry>${S.retry}</button></div>`;
+      return;
+    }
+    box.removeAttribute('aria-busy');
+    const now = localNow();
+    const last = plusDays(now.key, D.horizonJours);
+    const days = Object.keys(dispo).filter((k) => k >= now.key && k <= last).sort()
+      .map((k) => [k, startTimes(k, dispo[k], st.presta.duree).length]).filter(([, n]) => n > 0);
+    if (!days.length) {
+      box.innerHTML = `<div class="rdv-empty"><p>${S.noSlot}</p>${D.presta.length > 1 ? `<button type="button" class="btn btn-ghost" data-go="1">${S.otherPresta}</button>` : ''}</div>`;
+      return;
+    }
+    const tomorrow = plusDays(now.key, 1);
+    const months = new Map();
+    for (const d of days) {
+      const m = d[0].slice(0, 7);
+      if (!months.has(m)) months.set(m, []);
+      months.get(m).push(d);
+    }
+    box.innerHTML = [...months].map(([m, list]) => `<h3 class="rdv-month">${fmt(`${m}-01`, { month: 'long', year: 'numeric' })}</h3>
+      <ul class="rdv-days" role="list">${list.map(([k, n]) => `<li><button type="button" class="rdv-day" data-day="${k}" aria-pressed="${k === st.day}">
+        <span class="d-wd">${k === now.key ? S.today : k === tomorrow ? S.tomorrow : fmt(k, { weekday: 'short' })}</span>
+        <span class="d-num">${fmt(k, { day: 'numeric' })}</span>
+        <span class="d-mon">${fmt(k, { month: 'short' })}</span>
+        <span class="d-n">${n === 1 ? S.oneHour : S.hours.replace('{n}', n)}</span>
+      </button></li>`).join('')}</ul>`).join('');
+  }
+  $('rdv-days').addEventListener('click', (e) => {
+    if (e.target.closest('[data-retry]')) return renderDays(true);
+    if (e.target.closest('[data-go="1"]')) return show(1);
+    const b = e.target.closest('.rdv-day');
+    if (!b) return;
+    st.day = b.dataset.day; st.slot = null;
+    hideMsg();
+    show(3);
+    renderHours();
+  });
+
+  // ---- Étape 3 : heure (Matin / Après-midi / Soir)
+  function renderHours() {
+    const times = startTimes(st.day, dispo[st.day] || [], st.presta.duree);
+    if (!times.length) return false;
+    const groups = [[S.morning, (m) => m < 720], [S.afternoon, (m) => m >= 720 && m < 1020], [S.evening, (m) => m >= 1020]];
+    $('rdv-hours').innerHTML = `<p class="rdv-hours-day">${longDate(st.day)}</p>` + groups.map(([label, test]) => {
+      const list = times.filter((x) => test(toMin(x.h)));
+      return list.length ? `<h3 class="rdv-period">${label}</h3><ul class="rdv-times" role="list">${list.map((x) =>
+        `<li><button type="button" class="rdv-time" data-id="${esc(x.id)}" aria-pressed="${st.slot && st.slot.id === x.id}">${x.h}</button></li>`).join('')}</ul>` : '';
+    }).join('');
+    return true;
+  }
+  $('rdv-hours').addEventListener('click', (e) => {
+    const b = e.target.closest('.rdv-time');
+    if (!b) return;
+    st.slot = (dispo[st.day] || []).find((x) => x.id === b.dataset.id);
+    hideMsg();
+    show(4);
+    if (!form.prenom.value) form.prenom.focus({ preventScroll: true });
+  });
+
+  // ---- Étape 4 : coordonnées (gardées avec celles du panier) et envoi
+  {
+    const saved = BelleaGuest.read();
+    for (const k of ['prenom', 'nom', 'tel']) if (saved[k]) form[k].value = k === 'tel' ? fmtPhone(saved[k]) : saved[k];
+  }
+  function checkField(el) {
+    const v = el.value.trim();
+    const bad = el.name === 'tel' ? !validPhone(v) : el.required && v.length < 2;
+    const box = el.closest('.fld');
+    const err = box.querySelector('.fld-err');
+    box.classList.toggle('bad', bad);
+    el.setAttribute('aria-invalid', String(bad));
+    err.hidden = !bad;
+    err.textContent = bad ? (el.name === 'tel' ? S.errors['profil-incomplet'] : S.required) : '';
+    return !bad;
+  }
+  for (const el of [form.prenom, form.nom, form.tel]) {
+    el.addEventListener('blur', () => { if (el.value.trim()) checkField(el); if (el.name === 'tel') el.value = fmtPhone(el.value.trim()); });
+    el.addEventListener('input', () => { if (el.closest('.fld').classList.contains('bad')) checkField(el); });
+  }
+
+  const REASONS = ['deja-pris', 'trop-tard', 'prestation-indisponible', 'ferme', 'limite', 'profil-incomplet', 'blocked', 'statut-change', 'introuvable'];
+  const reasonOf = (e) => {
+    const r = (e && e.details && e.details.reason) || (e && e.message) || '';
+    if (REASONS.includes(r)) return r;
+    return /network|unavailable|deadline|offline|failed to fetch/i.test(`${e && e.code} ${r}`) ? 'network' : 'internal';
+  };
+
+  let busy = false;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    hideMsg();
+    const bad = [form.prenom, form.nom, form.tel].filter((el) => !checkField(el));
+    if (bad.length) { bad[0].focus(); return; }
+    const p = { prenom: form.prenom.value.trim(), nom: form.nom.value.trim(), tel: form.tel.value.trim() };
+    BelleaGuest.remember({ prenom: p.prenom, nom: p.nom, tel: p.tel });
+    const btn = $('rdv-submit');
+    busy = true; btn.disabled = true; btn.textContent = S.sending;
+    try {
+      const f = await BelleaGuest.saveProfile(D.firebase, p);
+      const call = f.fnM.httpsCallable(f.fns, 'rdvReserver', { timeout: 30000 });
+      const res = (await call({ jour: st.day, slotId: st.slot.id, prestation: st.presta.nom, note: form.note.value.trim() })).data || {};
+      dropDispo();
+      const item = { jour: st.day, slotId: res.slotId || st.slot.id, heure: res.heure || st.slot.h, prestation: st.presta.nom, prix: prix(st.presta), at: Date.now() };
+      saveMine([...readMine().filter((x) => !(x.jour === item.jour && x.slotId === item.slotId)), item]);
+      done(item, p.tel);
+    } catch (err) {
+      console.error(err);
+      await handleError(reasonOf(err));
+    } finally {
+      busy = false; btn.disabled = false; btn.textContent = S.submit;
+    }
+  });
+
+  async function handleError(r) {
+    if (r === 'deja-pris' || r === 'trop-tard') {
+      try { await loadDispo(true); } catch { /* affiché plus bas */ }
+      st.slot = null;
+      if (dispo && renderHours()) { show(3); say(S.errors[r]); }
+      else { st.day = null; show(2); await renderDays(); say(S.errors['jour-plein']); }
+      return;
+    }
+    if (r === 'prestation-indisponible') {
+      // Seul cas où les prestations sont relues (1 lecture) : la liste a changé côté institut.
+      try {
+        const f = await BelleaGuest.signIn(D.firebase);
+        const snap = await f.fsM.getDoc(f.fsM.doc(f.db, 'rdvPublic', 'catalogue'));
+        const c = snap.exists() ? snap.data() : {};
+        if (c.ouvert === false) return closed();
+        D.presta = (Array.isArray(c.prestations) ? c.prestations : []).filter((x) => x && x.nom).map((x) => ({
+          nom: String(x.nom), duree: Number(x.duree) || 30, description: String(x.description || ''),
+          prixMode: ['fixe', 'apartir', 'appel'].includes(x.prixMode) && (x.prixMode === 'appel' || x.prix > 0) ? x.prixMode : 'appel', prix: Number(x.prix) || 0,
+        }));
+        if (!D.presta.length) return closed();
+        renderPrestas();
+      } catch { /* liste actuelle gardée */ }
+      st.presta = st.day = st.slot = null;
+      show(1); say(S.errors[r]);
+      return;
+    }
+    if (r === 'ferme') return closed();
+    if (r === 'profil-incomplet') { checkField(form.tel); form.tel.focus(); return; }
+    say(S.errors[r] || S.errors.internal);
+    msg.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+  }
+
+  function closed() {
+    steps.forEach((el) => { el.hidden = true; });
+    flow.querySelector('.rdv-progress').hidden = true;
+    const d = $('rdv-done');
+    d.hidden = false;
+    d.innerHTML = `<h2>${S.closedH}</h2><p>${S.errors.ferme}</p>${document.querySelector('.rdv-app .btn').outerHTML.replace('btn-ghost btn-small', 'btn-primary')}`;
+  }
+
+  function done(item, tel) {
+    steps.forEach((el) => { el.hidden = true; });
+    flow.querySelector('.rdv-progress').hidden = true;
+    const d = $('rdv-done');
+    const play = document.querySelector('.rdv-app a.btn');
+    d.innerHTML = `<div class="done-mark">${document.querySelector('.rdv-trust svg').outerHTML}</div>
+      <h2>${S.okH}</h2>
+      <p class="done-call">${S.okCall.replace('{tel}', `<strong dir="ltr">${esc(fmtPhone(tel))}</strong>`)}</p>
+      <dl class="rdv-recap done-recap">
+        <div><dt>${S.lPresta}</dt><dd dir="auto">${esc(item.prestation)}</dd></div>
+        <div><dt>${S.lDate}</dt><dd>${longDate(item.jour)}</dd></div>
+        <div><dt>${S.lHour}</dt><dd>${hhmm(item.heure)}</dd></div>
+        <div><dt>${S.lPrice}</dt><dd>${item.prix}</dd></div>
+      </dl>
+      <p class="rdv-notice">${S.notice}</p>
+      <div class="done-app">
+        <strong>${S.okAppH}</strong><span>${S.okAppP}</span>
+        ${play ? play.outerHTML.replace('btn-ghost btn-small', 'btn-primary') : ''}
+      </div>
+      <div class="done-actions"><a class="btn btn-ghost" href="${esc(D.shop)}">${S.okShop}</a><button type="button" class="link" data-again>${S.okAgain}</button></div>`;
+    d.hidden = false;
+    d.focus({ preventScroll: true });
+    scrollTo({ top: flow.getBoundingClientRect().top + scrollY - 90, behavior: reduced ? 'auto' : 'smooth' });
+    st.presta = st.day = st.slot = null;
+    summary();
+    $('rdv-mine').hidden = true; // déjà résumée ici ; la liste revient pour un autre rendez-vous
+  }
+  $('rdv-done').addEventListener('click', (e) => {
+    if (e.target.closest('[data-again]')) { flow.querySelectorAll('.presta').forEach((b) => b.removeAttribute('aria-pressed')); renderMine(); show(1); }
+  });
+
+  // ---- Demandes envoyées depuis ce navigateur (gardées ici : aucune lecture),
+  // annulables comme dans l'app tant que le rendez-vous n'a pas commencé.
+  const MINE = 'bellea.rdv.v1';
+  const readMine = () => { try { return JSON.parse(localStorage.getItem(MINE) || '[]'); } catch { return []; } };
+  const saveMine = (l) => { try { localStorage.setItem(MINE, JSON.stringify(l)); } catch { /* rien */ } };
+  function renderMine(note = '') {
+    const now = localNow();
+    const list = readMine().filter((x) => x.jour > now.key || (x.jour === now.key && toMin(x.heure) > now.min)).sort((a, b) => (a.jour + a.heure).localeCompare(b.jour + b.heure));
+    saveMine(list);
+    const box = $('rdv-mine');
+    box.hidden = !list.length && !note;
+    box.innerHTML = (list.length ? `<h2>${S.mineH}</h2><ul role="list">${list.map((x, i) => `<li>
+      <div><strong dir="auto">${esc(x.prestation)}</strong><span>${longDate(x.jour)} · ${hhmm(x.heure)}</span><em>${S.mineSt}</em></div>
+      <button type="button" class="link rdv-cancel" data-i="${i}">${S.cancel}</button></li>`).join('')}</ul>` : '') + (note ? `<p class="rdv-mine-note" role="status">${note}</p>` : '');
+    box.list = list;
+  }
+  $('rdv-mine').addEventListener('click', async (e) => {
+    const b = e.target.closest('.rdv-cancel');
+    if (!b || b.disabled) return;
+    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = S.cancelSure; b.classList.add('danger'); return; }
+    const x = $('rdv-mine').list[Number(b.dataset.i)];
+    b.disabled = true; b.textContent = S.sending;
+    try {
+      const f = await BelleaGuest.signIn(D.firebase);
+      await f.fnM.httpsCallable(f.fns, 'rdvAnnuler', { timeout: 30000 })({ jour: x.jour, slotId: x.slotId });
+      saveMine(readMine().filter((y) => !(y.jour === x.jour && y.slotId === x.slotId)));
+      dropDispo();
+      renderMine(S.cancelled);
+    } catch (err) {
+      console.error(err);
+      const r = reasonOf(err);
+      if (r === 'introuvable' || r === 'statut-change' || r === 'trop-tard') saveMine(readMine().filter((y) => !(y.jour === x.jour && y.slotId === x.slotId)));
+      renderMine(S.errors[r] || S.errors.internal);
+    }
+  });
+
+  renderMine();
+  // Lien direct depuis l'accueil : /rendez-vous/?p=<prestation>
+  const want = new URLSearchParams(location.search).get('p');
+  const pre = want && D.presta.find((x) => x.nom === want);
+  if (pre) { warm(); pickPresta(pre); }
 })();

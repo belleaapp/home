@@ -627,6 +627,7 @@ ${effets.length || skins.length ? `<section class="needs" id="besoins" aria-labe
   </div>
 </section>
 
+${rdvHome(lang)}
 ${brands.length > 2 ? `<section class="brands" aria-labelledby="marques-h">
   <div class="wrap">
     <div class="rail-head"><h2 id="marques-h">${H.brands.h}</h2><a class="link-more" href="${cat}">${H.brands.all}${icon.chevron}</a></div>
@@ -692,7 +693,7 @@ ${brands.length > 2 ? `<section class="brands" aria-labelledby="marques-h">
   </div>
 </section>
 
-${rdvHome(lang)}<section class="section section-cream" id="questions">
+<section class="section" id="questions">
   <div class="wrap faq-split">
     <div>
       <h2>${H.faq.h}</h2>

@@ -33,9 +33,14 @@
     let closedAt = 0;
     try { closedAt = Number(localStorage.getItem(KEY)) || 0; } catch { /* rien */ }
     const standalone = matchMedia('(display-mode: standalone)').matches;
-    if (!standalone && matchMedia('(max-width: 700px)').matches && Date.now() - closedAt > 7 * 864e5) banner.hidden = false;
+    if (!standalone && matchMedia('(max-width: 700px)').matches && Date.now() - closedAt > 7 * 864e5) {
+      banner.hidden = false;
+      // Le bandeau propose déjà l'app : le bouton du haut de l'accueil laisse la place aux produits.
+      document.body.classList.add('sb-on');
+    }
     banner.querySelector('.sb-close').addEventListener('click', () => {
       banner.hidden = true;
+      document.body.classList.remove('sb-on');
       try { localStorage.setItem(KEY, String(Date.now())); } catch { /* rien */ }
     });
   }
@@ -316,6 +321,12 @@ const BelleaCart = (() => {
     if (priceMini) priceMini.textContent = fmtPrice(p * Math.max(1, Number(qty.value) || 1));
   }
   form.addEventListener('change', syncPrice);
+  const sticky = document.querySelector('.sticky-cta');
+  if (sticky && 'IntersectionObserver' in window) {
+    // « Visible » = au-dessus de la barre fixe (environ 90 px en bas de l'écran).
+    new IntersectionObserver(([e]) => sticky.classList.toggle('off', e.isIntersecting), { rootMargin: '0px 0px -90px 0px' })
+      .observe(form.querySelector('.buy-row'));
+  }
   form.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
     qty.value = Math.max(1, Math.min(20, (Number(qty.value) || 1) + Number(b.dataset.step)));
     syncPrice();

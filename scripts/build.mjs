@@ -393,12 +393,12 @@ ${jsonld}
 </head>
 <body${classes ? ` class="${classes}"` : ''}>
 <a class="skip" href="#contenu">${t.skip}</a>
-<div class="smartbanner" id="smartbanner" hidden>
+${['/panier/', '/rendez-vous/'].includes(current) ? '' : `<div class="smartbanner" id="smartbanner" hidden>
   <button class="sb-close" type="button" aria-label="${esc(t.banner.close)}">${icon.close}</button>
   <img src="/assets/img/app-icon.png" alt="" width="44" height="44">
   <div class="sb-text"><strong>${t.banner.t}</strong><span>${t.banner.d}</span></div>
   <a class="btn btn-primary btn-small" href="${playL(lang, 'bandeau')}">${t.banner.btn}</a>
-</div>
+</div>`}
 <header class="site-header">
   <div class="wrap">
     <a class="brand" href="${loc(lang, '/')}" aria-label="${esc(t.home)}">

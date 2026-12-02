@@ -137,12 +137,28 @@ async function loadFirestoreProducts() {
   return list;
 }
 
+/**
+ * Nom de produit avec une majuscule au début de chaque mot (comme l'app) :
+ * « gel moussant anti-imperfections » → « Gel Moussant Anti-Imperfections ».
+ * Le reste du mot n'est pas touché (MYSLF, B5, SPF restent tels quels) ;
+ * les unités restent en minuscules (50 ml, 30 g).
+ */
+const UNITES = new Set(['ml', 'cl', 'l', 'g', 'mg', 'kg', 'oz', 'x']);
+function titreProduit(s) {
+  return String(s ?? '').trim().replace(/\s+/g, ' ').split(' ').map((w) => {
+    const low = w.toLowerCase();
+    if (UNITES.has(low)) return low;
+    if (low === 'spf') return 'SPF';
+    return w.replace(/(^|[-/(«"])(\p{Ll})/gu, (_, a, c) => a + c.toUpperCase());
+  }).join(' ');
+}
+
 function normalize(list) {
   return list
     .filter((p) => p.nom && Number(p.prix) > 0)
     .map((p) => ({
       ...p,
-      nom: String(p.nom).trim(),
+      nom: titreProduit(p.nom),
       marque: String(p.marque || '').trim(),
       image: p.image && /^(https?:\/\/|\/assets\/)/.test(p.image) ? p.image : FALLBACK_IMG,
       prix: Number(p.prix),

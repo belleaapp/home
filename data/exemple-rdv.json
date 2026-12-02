@@ -3,9 +3,39 @@
   "preavisMin": 60,
   "horizonJours": 45,
   "prestations": [
-    { "nom": "Soin du visage hydratant", "duree": 60, "description": "Nettoyage, gommage, masque et massage du visage.", "prixMode": "fixe", "prix": 4500 },
-    { "nom": "Hydrafacial", "duree": 90, "description": "Nettoyage en profondeur et hydratation intense.", "prixMode": "apartir", "prix": 7000 },
-    { "nom": "Épilation sourcils", "duree": 30, "description": "", "prixMode": "fixe", "prix": 800 },
-    { "nom": "Consultation peau", "duree": 30, "description": "Diagnostic de votre peau et conseils de soin.", "prixMode": "appel", "prix": 0 }
-  ]
+    {
+      "nom": "Soin du visage hydratant",
+      "duree": 60,
+      "description": "Nettoyage, gommage, masque et massage du visage.",
+      "prixMode": "fixe",
+      "prix": 4500
+    },
+    {
+      "nom": "Hydrafacial",
+      "duree": 90,
+      "description": "Nettoyage en profondeur et hydratation intense.",
+      "prixMode": "apartir",
+      "prix": 7000
+    },
+    {
+      "nom": "Épilation sourcils",
+      "duree": 30,
+      "description": "",
+      "prixMode": "fixe",
+      "prix": 800
+    },
+    {
+      "nom": "Consultation peau",
+      "duree": 30,
+      "description": "Diagnostic de votre peau et conseils de soin.",
+      "prixMode": "appel",
+      "prix": 0
+    }
+  ],
+  "institut": {
+    "nom": "Institut Bellea",
+    "adresse": "",
+    "ville": "Sig",
+    "wilaya": "Mascara"
+  }
 }

@@ -962,3 +962,57 @@ button.link { background: none; border: 0; padding: 0; font: inherit; font-weigh
 .presta-mini .presta-top { flex-direction: column; gap: 2px; }
 .rdv-home { background: var(--cream); }
 @media (max-width: 560px) { .presta-mini li:nth-child(n+3) { display: none; } }
+
+/* Institut : adresse et petite carte */
+.inst-card { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px; background: var(--white); display: grid; gap: 12px; }
+.inst-head { display: flex; gap: 10px; align-items: flex-start; }
+.inst-head > svg { width: 22px; height: 22px; color: var(--gold-deep); flex: none; margin-top: 2px; }
+.inst-head strong { display: block; font-family: var(--serif); font-size: 1.0625rem; }
+.inst-head span { display: block; font-size: .9375rem; }
+.inst-head em { display: block; font-style: normal; color: var(--muted); font-size: .8125rem; margin-top: 2px; }
+.inst-itin { justify-self: start; font-size: .9375rem; }
+.minimap { position: relative; display: block; height: 150px; border-radius: var(--r-md); overflow: hidden; background: #e9e5dc; isolation: isolate; }
+.mm-tiles { position: absolute; width: 1024px; height: 512px; }
+.mm-tiles img { position: absolute; width: 256px; height: 256px; max-width: none; }
+.mm-pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); color: var(--ink); filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
+.mm-pin svg { width: 36px; height: 36px; fill: var(--gold); stroke: var(--ink); stroke-width: 1.4; }
+.mm-pin svg circle { fill: var(--white); }
+.mm-credit { position: absolute; right: 4px; bottom: 3px; font-size: .625rem; padding: 1px 4px; background: rgba(255, 255, 255, .85); color: #333; border-radius: 3px; }
+html[dir="rtl"] .mm-credit { right: auto; left: 4px; }
+.inst-side .minimap { height: 140px; }
+
+/* Téléphone : adresse repliable au-dessus des étapes */
+.inst-mobile { display: none; margin-bottom: 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--white); }
+.inst-mobile summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px; cursor: pointer; font-size: .9375rem; }
+.inst-mobile summary::-webkit-details-marker { display: none; }
+.inst-mobile summary > svg { width: 20px; height: 20px; color: var(--gold-deep); flex: none; }
+.inst-mobile summary > span { flex: 1; min-width: 0; }
+.inst-mobile summary b { font-weight: 600; color: var(--gold-deep); font-size: .875rem; white-space: nowrap; }
+.inst-mobile[open] summary b { display: none; }
+.inst-mobile .inst-card { border: 0; padding: 0 14px 14px; }
+.inst-mobile .inst-head { display: none; }
+@media (max-width: 900px) { .inst-mobile { display: block; } }
+.rdv-far { margin: 0 0 16px; padding: 12px 14px; border-radius: var(--r-md); background: var(--gold-soft); color: var(--ink); font-weight: 500; font-size: .9375rem; }
+
+/* Premier créneau */
+.rdv-first { width: 100%; display: grid; gap: 2px; text-align: start; padding: 14px 16px; margin-bottom: 18px; border: 0; border-radius: var(--r-md); background: var(--gold-soft); font: inherit; color: var(--ink); cursor: pointer; }
+.rdv-first span { font-size: .8125rem; font-weight: 600; color: var(--gold-deep); }
+.rdv-first strong { font-size: 1.0625rem; }
+.rdv-first strong::first-letter { text-transform: uppercase; }
+.rdv-first:hover { box-shadow: inset 0 0 0 1.5px var(--gold); }
+
+/* Je peux me rendre à l'institut */
+.rdv-cango { display: flex; gap: 12px; align-items: flex-start; margin-top: 18px; padding: 14px; border: 1px solid var(--field); border-radius: var(--r-md); cursor: pointer; font-weight: 600; }
+.rdv-cango input { width: 22px; height: 22px; margin: 0; flex: none; accent-color: var(--ink); }
+.rdv-cango:has(input:checked) { border-color: var(--ink); background: var(--cream); }
+#r-cango-err { margin-top: 6px; }
+.done-agenda { margin: 14px 0 0; }
+.rdv-done .inst-card { margin-top: 18px; }
+
+/* Demandes envoyées : statut */
+.rdv-mine em.st-confirme { color: #2f6b3a; }
+.rdv-mine em.st-annule { color: #a1271b; }
+.rdv-mine small { display: block; font-size: .8125rem; color: var(--gold-deep); font-weight: 500; margin-top: 2px; max-width: 46ch; }
+.rdv-mine .mine-act { flex: none; }
+.rdv-mine .muted { color: var(--muted); font-size: .8125rem; display: block; max-width: 24ch; }
+.mine-place { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: .875rem; color: var(--muted); }

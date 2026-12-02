@@ -65,6 +65,7 @@ const FALLBACK_IMG = '/assets/img/bellea_pipette_b.svg';
 const productPath = (p) => `/${p.type === 'parfum' ? 'parfum' : 'produit'}/${encodeURIComponent(p.id)}/`;
 
 const icon = {
+  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.4"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   cartPlus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.2 10.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L20.5 9"/><circle cx="9.5" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/><path d="M14 3.5v5M11.5 6h5"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5V15h-5v5.5H5a1 1 0 0 1-1-1Z"/></svg>',
@@ -209,6 +210,65 @@ async function loadWilayas() {
  * anonyme le temps de la lecture, puis on le supprime.
  * En cas d'échec, la page de rendez-vous renvoie vers l'app (le site se construit quand même).
  */
+const DEFAULT_INSTITUT = { nom: 'Institut Bellea', adresse: '', ville: 'Sig', wilaya: 'Mascara', lat: 35.5283, lng: -0.1906, tel: '', precis: false };
+function cleanInstitut(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const t = (v, max) => String(v ?? '').trim().slice(0, max);
+  const lat = Number(r.lat);
+  const lng = Number(r.lng);
+  const pos = Number.isFinite(lat) && Number.isFinite(lng) && lat && lng && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  return {
+    nom: t(r.nom, 60) || DEFAULT_INSTITUT.nom,
+    adresse: t(r.adresse, 120),
+    ville: t(r.ville, 40) || DEFAULT_INSTITUT.ville,
+    wilaya: t(r.wilaya, 40) || DEFAULT_INSTITUT.wilaya,
+    lat: pos ? lat : DEFAULT_INSTITUT.lat,
+    lng: pos ? lng : DEFAULT_INSTITUT.lng,
+    tel: t(r.tel, 20).replace(/[^\d+]/g, ''),
+    precis: !!pos && r.precis !== false,
+  };
+}
+const villeWilaya = (i) => (i.wilaya && i.wilaya !== i.ville ? `${i.ville} (${i.wilaya})` : i.ville);
+const institutLigne = (i) => [i.adresse, villeWilaya(i)].filter(Boolean).join(', ');
+
+/**
+ * Petite carte sans script ni clé : tuiles OpenStreetMap posées en grille,
+ * le point au centre du cadre. 8 tuiles (4 × 2), chargées seulement à l'affichage.
+ */
+function miniMap(i, lang, cls = '') {
+  const z = 15;
+  const n = 2 ** z;
+  const px = ((i.lng + 180) / 360) * n * 256;
+  const r = (i.lat * Math.PI) / 180;
+  const py = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n * 256;
+  const fx = px / 256 - Math.floor(px / 256);
+  const fy = py / 256 - Math.floor(py / 256);
+  const tx0 = Math.floor(px / 256) - (fx < 0.5 ? 2 : 1);
+  const ty0 = Math.floor(py / 256) - (fy < 0.5 ? 1 : 0);
+  const ox = Math.round(px - tx0 * 256);
+  const oy = Math.round(py - ty0 * 256);
+  const tiles = [];
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 4; x++) {
+    tiles.push(`<img src="https://tile.openstreetmap.org/${z}/${tx0 + x}/${ty0 + y}.png" alt="" width="256" height="256" loading="lazy" decoding="async" style="left:${x * 256}px;top:${y * 256}px">`);
+  }
+  const R = T[lang].rdv;
+  return `<a class="minimap ${cls}" href="https://www.google.com/maps/search/?api=1&amp;query=${i.lat},${i.lng}" target="_blank" rel="noopener" aria-label="${esc(R.seeMap)} : ${esc(institutLigne(i))}">
+  <span class="mm-tiles" style="left:calc(50% - ${ox}px);top:calc(50% - ${oy}px)">${tiles.join('')}</span>
+  <span class="mm-pin">${icon.pin}</span>
+  <span class="mm-credit">© OpenStreetMap</span>
+</a>`;
+}
+
+/** Carte « Où se trouve l'institut » (nom, adresse, petite carte, itinéraire). */
+function institutCard(lang, i, { map = true, cls = '' } = {}) {
+  const R = T[lang].rdv;
+  return `<div class="inst-card ${cls}">
+  <div class="inst-head">${icon.pin}<div><strong dir="auto">${esc(i.nom)}</strong><span dir="auto">${esc(institutLigne(i))}</span>${i.precis ? '' : `<em>${R.approx}</em>`}</div></div>
+  ${map ? miniMap(i, lang) : ''}
+  <a class="link inst-itin" href="https://www.google.com/maps/dir/?api=1&amp;destination=${i.lat},${i.lng}" target="_blank" rel="noopener">${R.itin}</a>
+</div>`;
+}
+
 async function loadRdv() {
   const clean = (c) => {
     const modes = ['fixe', 'apartir', 'appel'];
@@ -220,7 +280,7 @@ async function loadRdv() {
         return { nom: String(p.nom || '').trim(), duree: Number(p.duree) || 30, description: String(p.description || '').trim(), prixMode, prix: prixMode === 'appel' ? 0 : prix };
       })
       .filter((p) => p.nom);
-    return { ouvert: c && c.ouvert !== false, prestations, preavisMin: Number(c && c.preavisMin) || 60, horizonJours: Number(c && c.horizonJours) || 45 };
+    return { ouvert: c && c.ouvert !== false, prestations, preavisMin: Number(c && c.preavisMin) || 60, horizonJours: Number(c && c.horizonJours) || 45, institut: cleanInstitut(c && c.institut) };
   };
   if (SAMPLE) return clean(JSON.parse(await readFile(path.join(ROOT, 'data/exemple-rdv.json'), 'utf8')));
   const key = SITE.firebase.apiKey;
@@ -747,6 +807,9 @@ function prestaCard(lang, p, i, tag = 'button') {
 function rdvPage(lang) {
   const t = T[lang];
   const R = t.rdv;
+  const inst = (RDV && RDV.institut) || cleanInstitut(null);
+  const title = R.title.replace('{ville}', inst.ville);
+  const desc = R.desc.replace('{lieu}', villeWilaya(inst));
   const head = `<section class="page-head rdv-head">
   <div class="wrap">
     <h1>${R.h1}</h1>
@@ -764,16 +827,22 @@ function rdvPage(lang) {
     </div>
   </div>
 </section>`;
-    return layout({ lang, title: R.title, description: R.desc, path: '/rendez-vous/', current: '/rendez-vous/', body });
+    return layout({ lang, title, description: desc, path: '/rendez-vous/', current: '/rendez-vous/', body });
   }
   const data = {
     lang, firebase: SITE.firebase, presta: RDV.prestations, preavisMin: RDV.preavisMin, horizonJours: RDV.horizonJours,
+    institut: { ...inst, ligne: institutLigne(inst), lieu: villeWilaya(inst) },
     cur: lang === 'ar' ? 'دج' : 'DA', str: R, shop: BASE + loc(lang, '/produits/'),
   };
   const body = `${head}
 <section class="rdv" id="rdv" style="padding-bottom:clamp(48px,7vw,96px)">
   <div class="wrap rdv-grid">
     <div class="rdv-main">
+      <details class="inst-mobile">
+        <summary>${icon.pin}<span><strong>${esc(inst.nom)}</strong> · <span dir="auto">${esc(villeWilaya(inst))}</span></span><b>${R.seeMap}</b></summary>
+        ${institutCard(lang, inst)}
+      </details>
+      <p class="rdv-far" id="rdv-far" hidden></p>
       <div class="rdv-mine" id="rdv-mine" hidden></div>
       <div class="rdv-flow" id="rdv-flow">
         <div class="rdv-progress">
@@ -813,7 +882,9 @@ function rdvPage(lang) {
               <div class="fld fld-wide"><label for="r-note">${R.note}</label><textarea id="r-note" name="note" rows="2" maxlength="300" placeholder="${esc(R.notePh)}"></textarea></div>
             </div>
           </fieldset>
-          <p class="rdv-notice">${icon.shield}<span>${R.notice}</span></p>
+          <label class="rdv-cango"><input type="checkbox" name="cango" id="r-cango"><span>${R.canGo.replace('{lieu}', esc(villeWilaya(inst)))}</span></label>
+          <p class="fld-err" id="r-cango-err" hidden>${R.canGoErr}</p>
+          <p class="rdv-notice">${icon.shield}<span>${R.notice} ${R.policy}</span></p>
           <button class="btn btn-primary btn-lg rdv-submit" id="rdv-submit" type="submit">${R.submit}</button>
         </form>
 
@@ -821,6 +892,7 @@ function rdvPage(lang) {
       </div>
     </div>
     <aside class="rdv-side" aria-label="${esc(R.side)}">
+      ${institutCard(lang, inst, { cls: 'inst-side' })}
       <div class="rdv-sum">
         <h2>${R.side}</h2>
         <div id="rdv-sum"><p class="muted">${R.sideEmpty}</p></div>
@@ -836,7 +908,15 @@ function rdvPage(lang) {
   <script type="application/json" id="rdv-data">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>
   <noscript><div class="wrap"><p>${R.closedP}</p></div></noscript>
 </section>`;
-  return layout({ lang, title: R.title, description: R.desc, path: '/rendez-vous/', current: '/rendez-vous/', body, bar: 'none' });
+  // Fiche locale pour les moteurs de recherche (institut, adresse, position).
+  const jsonld = `<script type="application/ld+json">${JSON.stringify({
+    '@context': 'https://schema.org', '@type': 'BeautySalon', name: inst.nom, url: `${SITE.url}${loc(lang, '/rendez-vous/')}`,
+    address: { '@type': 'PostalAddress', ...(inst.adresse ? { streetAddress: inst.adresse } : {}), addressLocality: inst.ville, addressRegion: inst.wilaya, addressCountry: 'DZ' },
+    geo: { '@type': 'GeoCoordinates', latitude: inst.lat, longitude: inst.lng },
+    ...(inst.tel ? { telephone: inst.tel } : {}),
+    makesOffer: RDV.prestations.map((p) => ({ '@type': 'Offer', itemOffered: { '@type': 'Service', name: p.nom }, ...(p.prixMode === 'fixe' ? { price: p.prix, priceCurrency: 'DZD' } : {}) })),
+  }).replace(/</g, '\\u003c')}</script>`;
+  return layout({ lang, title, description: desc, path: '/rendez-vous/', current: '/rendez-vous/', body, bar: 'none', jsonld });
 }
 
 /** Encart « Un soin à l'institut ? » de l'accueil (seulement si la réservation est ouverte). */
@@ -848,7 +928,7 @@ function rdvHome(lang) {
   <div class="wrap rdv-home-grid">
     <div>
       <h2>${R.home.h}</h2>
-      <p class="section-lead">${R.home.p}</p>
+      <p class="section-lead">${R.home.p.replace('{lieu}', `<strong dir="auto">${esc(villeWilaya(RDV.institut))}</strong>`)}</p>
       <a class="btn btn-primary" href="${loc(lang, '/rendez-vous/')}">${icon.calendar}${R.home.btn}</a>
     </div>
     <ul class="presta-list presta-mini" role="list">

@@ -704,6 +704,30 @@ const BelleaGuest = (() => {
     return out;
   }
 
+  // ---- Institut : adresse (réglée dans l'APK admin), carte, itinéraire, agenda.
+  const INST = D.institut;
+  const normW = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+  {
+    // Wilaya saisie au panier différente de celle de l'institut : on le signale tout de suite.
+    const w = (BelleaGuest.read().wilaya || '').trim();
+    if (w && INST.wilaya && !normW(w).includes(normW(INST.wilaya))) {
+      const far = $('rdv-far');
+      far.textContent = S.farWarn.replace('{w}', w).replace('{lieu}', INST.lieu);
+      far.hidden = false;
+    }
+  }
+  const agendaUrl = (titre, jour, heure, dur) => {
+    const s0 = toMin(heure) || 0;
+    const hm = (m) => `${p2(Math.floor(m / 60))}${p2(m % 60)}00`;
+    const d = jour.replace(/-/g, '');
+    const q = new URLSearchParams({
+      action: 'TEMPLATE', text: titre, dates: `${d}T${hm(s0)}/${d}T${hm(s0 + (dur || 30))}`, ctz: 'Africa/Algiers',
+      location: `${INST.nom}, ${INST.ligne}`, details: S.policy,
+    });
+    return `https://calendar.google.com/calendar/render?${q}`;
+  };
+  const instCardHtml = () => (document.querySelector('.inst-card') || {}).outerHTML || '';
+
   // ---- Firebase : chargé au premier contact avec la liste (téléchargement seul, aucune lecture).
   const warm = () => { BelleaGuest.firebase(D.firebase).catch(() => {}); };
   $('presta-list').addEventListener('pointerdown', warm, { once: true });
@@ -765,14 +789,16 @@ const BelleaGuest = (() => {
   // ---- Récapitulatif (colonne de droite sur ordinateur, étape 4 partout).
   function summary() {
     const rows = [];
-    if (st.presta) rows.push([S.lPresta, esc(st.presta.nom), 1], [S.lPrice, prix(st.presta), 1]);
+    if (st.presta) rows.push([S.lPresta, esc(st.presta.nom), 1], [S.lPrice, prix(st.presta), 0]);
     if (st.day) rows.push([S.lDate, longDate(st.day), 2]);
     if (st.slot) rows.push([S.lHour, `${hhmm(st.slot.h)} · ${duree(st.presta.duree)}`, 3]);
-    $('rdv-sum').innerHTML = rows.length
-      ? `<dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd dir="auto">${v}</dd></div>`).join('')}</dl>`
+    if (st.slot) rows.push([S.lPlace, `${esc(INST.nom)}, ${esc(INST.ligne)}`, 0]);
+    const side = rows.filter((r) => r[0] !== S.lPlace);
+    $('rdv-sum').innerHTML = side.length
+      ? `<dl>${side.map(([k, v]) => `<div><dt>${k}</dt><dd dir="auto">${v}</dd></div>`).join('')}</dl>`
       : `<p class="muted">${S.sideEmpty}</p>`;
     $('rdv-recap').innerHTML = rows.filter((r) => r[0] !== S.lPrice || st.presta).map(([k, v, step]) =>
-      `<div><dt>${k}</dt><dd dir="auto">${v}</dd>${k === S.lPrice ? '<span></span>' : `<button type="button" class="link rdv-edit" data-go="${step}">${S.edit}</button>`}</div>`).join('');
+      `<div><dt>${k}</dt><dd dir="auto">${v}</dd>${!step ? '<span></span>' : `<button type="button" class="link rdv-edit" data-go="${step}">${S.edit}</button>`}</div>`).join('');
     const note = $('rdv-price-note');
     note.hidden = !st.presta || st.presta.prixMode === 'fixe';
     if (st.presta) note.textContent = st.presta.prixMode === 'appel' ? S.priceCall : S.priceFrom;
@@ -822,13 +848,17 @@ const BelleaGuest = (() => {
       return;
     }
     const tomorrow = plusDays(now.key, 1);
+    const first = startTimes(days[0][0], dispo[days[0][0]], st.presta.duree)[0];
+    const firstDay = days[0][0] === now.key ? S.today : days[0][0] === tomorrow ? S.tomorrow : longDate(days[0][0]);
+    const quick = `<button type="button" class="rdv-first" data-first-day="${days[0][0]}" data-first-id="${esc(first.id)}">
+        <span>${S.first}</span><strong>${firstDay} · ${hhmm(first.h)}</strong></button>`;
     const months = new Map();
     for (const d of days) {
       const m = d[0].slice(0, 7);
       if (!months.has(m)) months.set(m, []);
       months.get(m).push(d);
     }
-    box.innerHTML = [...months].map(([m, list]) => `<h3 class="rdv-month">${fmt(`${m}-01`, { month: 'long', year: 'numeric' })}</h3>
+    box.innerHTML = quick + [...months].map(([m, list]) => `<h3 class="rdv-month">${fmt(`${m}-01`, { month: 'long', year: 'numeric' })}</h3>
       <ul class="rdv-days" role="list">${list.map(([k, n]) => `<li><button type="button" class="rdv-day" data-day="${k}" aria-pressed="${k === st.day}">
         <span class="d-wd">${k === now.key ? S.today : k === tomorrow ? S.tomorrow : fmt(k, { weekday: 'short' })}</span>
         <span class="d-num">${fmt(k, { day: 'numeric' })}</span>
@@ -839,6 +869,15 @@ const BelleaGuest = (() => {
   $('rdv-days').addEventListener('click', (e) => {
     if (e.target.closest('[data-retry]')) return renderDays(true);
     if (e.target.closest('[data-go="1"]')) return show(1);
+    const q = e.target.closest('.rdv-first');
+    if (q) {
+      st.day = q.dataset.firstDay;
+      st.slot = (dispo[st.day] || []).find((x) => x.id === q.dataset.firstId);
+      hideMsg();
+      show(4);
+      if (!form.prenom.value) form.prenom.focus({ preventScroll: true });
+      return;
+    }
     const b = e.target.closest('.rdv-day');
     if (!b) return;
     st.day = b.dataset.day; st.slot = null;
@@ -884,12 +923,13 @@ const BelleaGuest = (() => {
     err.textContent = bad ? (el.name === 'tel' ? S.errors['profil-incomplet'] : S.required) : '';
     return !bad;
   }
+  form.cango.addEventListener('change', () => { if (form.cango.checked) $('r-cango-err').hidden = true; });
   for (const el of [form.prenom, form.nom, form.tel]) {
     el.addEventListener('blur', () => { if (el.value.trim()) checkField(el); if (el.name === 'tel') el.value = fmtPhone(el.value.trim()); });
     el.addEventListener('input', () => { if (el.closest('.fld').classList.contains('bad')) checkField(el); });
   }
 
-  const REASONS = ['deja-pris', 'trop-tard', 'prestation-indisponible', 'ferme', 'limite', 'profil-incomplet', 'blocked', 'statut-change', 'introuvable'];
+  const REASONS = ['deja-pris', 'trop-tard', 'prestation-indisponible', 'ferme', 'limite', 'profil-incomplet', 'blocked', 'statut-change', 'introuvable', 'jour-meme'];
   const reasonOf = (e) => {
     const r = (e && e.details && e.details.reason) || (e && e.message) || '';
     if (REASONS.includes(r)) return r;
@@ -902,7 +942,10 @@ const BelleaGuest = (() => {
     if (busy) return;
     hideMsg();
     const bad = [form.prenom, form.nom, form.tel].filter((el) => !checkField(el));
+    const goOk = form.cango.checked;
+    $('r-cango-err').hidden = goOk;
     if (bad.length) { bad[0].focus(); return; }
+    if (!goOk) { form.cango.focus(); return; }
     const p = { prenom: form.prenom.value.trim(), nom: form.nom.value.trim(), tel: form.tel.value.trim() };
     BelleaGuest.remember({ prenom: p.prenom, nom: p.nom, tel: p.tel });
     const btn = $('rdv-submit');
@@ -912,7 +955,7 @@ const BelleaGuest = (() => {
       const call = f.fnM.httpsCallable(f.fns, 'rdvReserver', { timeout: 30000 });
       const res = (await call({ jour: st.day, slotId: st.slot.id, prestation: st.presta.nom, note: form.note.value.trim() })).data || {};
       dropDispo();
-      const item = { jour: st.day, slotId: res.slotId || st.slot.id, heure: res.heure || st.slot.h, prestation: st.presta.nom, prix: prix(st.presta), at: Date.now() };
+      const item = { jour: st.day, slotId: res.slotId || st.slot.id, heure: res.heure || st.slot.h, duree: res.duree || st.presta.duree, prestation: st.presta.nom, prix: prix(st.presta), at: Date.now() };
       saveMine([...readMine().filter((x) => !(x.jour === item.jour && x.slotId === item.slotId)), item]);
       done(item, p.tel);
     } catch (err) {
@@ -977,7 +1020,9 @@ const BelleaGuest = (() => {
         <div><dt>${S.lHour}</dt><dd>${hhmm(item.heure)}</dd></div>
         <div><dt>${S.lPrice}</dt><dd>${item.prix}</dd></div>
       </dl>
-      <p class="rdv-notice">${S.notice}</p>
+      ${instCardHtml()}
+      <p class="done-agenda"><a class="btn btn-ghost" href="${esc(agendaUrl(`${item.prestation} · ${INST.nom}`, item.jour, item.heure, item.duree))}" target="_blank" rel="noopener">${S.agenda}</a></p>
+      <p class="rdv-notice">${S.notice} ${S.policy}</p>
       <div class="done-app">
         <strong>${S.okAppH}</strong><span>${S.okAppP}</span>
         ${play ? play.outerHTML.replace('btn-ghost btn-small', 'btn-primary') : ''}
@@ -987,6 +1032,7 @@ const BelleaGuest = (() => {
     d.focus({ preventScroll: true });
     scrollTo({ top: flow.getBoundingClientRect().top + scrollY - 90, behavior: reduced ? 'auto' : 'smooth' });
     st.presta = st.day = st.slot = null;
+    form.cango.checked = false;
     summary();
     $('rdv-mine').hidden = true; // déjà résumée ici ; la liste revient pour un autre rendez-vous
   }
@@ -999,15 +1045,48 @@ const BelleaGuest = (() => {
   const MINE = 'bellea.rdv.v1';
   const readMine = () => { try { return JSON.parse(localStorage.getItem(MINE) || '[]'); } catch { return []; } };
   const saveMine = (l) => { try { localStorage.setItem(MINE, JSON.stringify(l)); } catch { /* rien */ } };
-  function renderMine(note = '') {
+  const upcomingOf = (l) => {
     const now = localNow();
-    const list = readMine().filter((x) => x.jour > now.key || (x.jour === now.key && toMin(x.heure) > now.min)).sort((a, b) => (a.jour + a.heure).localeCompare(b.jour + b.heure));
-    saveMine(list);
+    return l.filter((x) => x.jour > now.key || (x.jour === now.key && toMin(x.heure) > now.min));
+  };
+  let statuts = null; // rdvClient/{uid}.items, lu une fois par visite
+  async function loadStatuts() {
+    if (!upcomingOf(readMine()).length) return;
+    try {
+      const f = await BelleaGuest.signIn(D.firebase);
+      const snap = await f.fsM.getDoc(f.fsM.doc(f.db, 'rdvClient', f.user.uid));
+      statuts = snap.exists() ? snap.data().items || {} : {};
+      // L'institut a pu déplacer l'heure : on garde la version à jour.
+      saveMine(readMine().map((x) => {
+        const e = statuts[`${x.jour}_${x.slotId}`];
+        return e ? { ...x, heure: e.heure || x.heure, duree: e.duree || x.duree } : x;
+      }));
+      renderMine();
+    } catch (e) { console.error(e); /* affichage sans statut */ }
+  }
+  /** Même règle que rdvAnnuler : confirmé et le jour même → téléphone seulement. */
+  const lockedToday = (x, statut) => statut === 'confirme' && x.jour === localNow().key;
+
+  function renderMine(note = '') {
+    const list = upcomingOf(readMine())
+      .map((x) => ({ ...x, statut: statuts ? (statuts[`${x.jour}_${x.slotId}`] || {}).statut || null : 'demande' }))
+      .filter((x) => x.statut !== 'annuleClient' && !(statuts && !x.statut))
+      .sort((a, b) => (a.jour + a.heure).localeCompare(b.jour + b.heure));
+    if (statuts) saveMine(readMine().filter((x) => list.some((y) => y.jour === x.jour && y.slotId === x.slotId) || !upcomingOf([x]).length));
     const box = $('rdv-mine');
     box.hidden = !list.length && !note;
-    box.innerHTML = (list.length ? `<h2>${S.mineH}</h2><ul role="list">${list.map((x, i) => `<li>
-      <div><strong dir="auto">${esc(x.prestation)}</strong><span>${longDate(x.jour)} · ${hhmm(x.heure)}</span><em>${S.mineSt}</em></div>
-      <button type="button" class="link rdv-cancel" data-i="${i}">${S.cancel}</button></li>`).join('')}</ul>` : '') + (note ? `<p class="rdv-mine-note" role="status">${note}</p>` : '');
+    const tel = INST.tel ? `<a class="btn btn-primary btn-small" href="tel:${esc(INST.tel)}">${S.callInst}</a>` : `<span class="muted">${S.callNoTel}</span>`;
+    box.innerHTML = (list.length ? `<h2>${S.mineH}</h2><ul role="list">${list.map((x, i) => {
+      const locked = lockedToday(x, x.statut);
+      const active = ['demande', 'confirme'].includes(x.statut);
+      return `<li>
+      <div><strong dir="auto">${esc(x.prestation)}</strong><span>${longDate(x.jour)} · ${hhmm(x.heure)}</span>
+        <em class="st-${esc(x.statut)}">${statuts ? S.st[x.statut] || '' : S.mineSt}</em>
+        ${locked ? `<small>${S.todayLocked}</small>` : ''}</div>
+      <div class="mine-act">${locked ? tel : active ? `<button type="button" class="link rdv-cancel" data-i="${i}">${S.cancel}</button>` : ''}</div></li>`;
+    }).join('')}</ul>
+      <p class="mine-place">${esc(INST.nom)}, <span dir="auto">${esc(INST.ligne)}</span> · <a class="link" href="https://www.google.com/maps/dir/?api=1&amp;destination=${INST.lat},${INST.lng}" target="_blank" rel="noopener">${S.itin}</a></p>` : '')
+      + (note ? `<p class="rdv-mine-note" role="status">${note}</p>` : '');
     box.list = list;
   }
   $('rdv-mine').addEventListener('click', async (e) => {
@@ -1026,11 +1105,13 @@ const BelleaGuest = (() => {
       console.error(err);
       const r = reasonOf(err);
       if (r === 'introuvable' || r === 'statut-change' || r === 'trop-tard') saveMine(readMine().filter((y) => !(y.jour === x.jour && y.slotId === x.slotId)));
+      if (r === 'jour-meme' && statuts) statuts[`${x.jour}_${x.slotId}`] = { ...(statuts[`${x.jour}_${x.slotId}`] || {}), statut: 'confirme' };
       renderMine(S.errors[r] || S.errors.internal);
     }
   });
 
   renderMine();
+  loadStatuts();
   // Lien direct depuis l'accueil : /rendez-vous/?p=<prestation>
   const want = new URLSearchParams(location.search).get('p');
   const pre = want && D.presta.find((x) => x.nom === want);

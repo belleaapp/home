@@ -940,7 +940,7 @@ const BelleaGuest = (() => {
     el.addEventListener('input', () => { if (el.closest('.fld').classList.contains('bad')) checkField(el); });
   }
 
-  const REASONS = ['deja-pris', 'trop-tard', 'prestation-indisponible', 'ferme', 'limite', 'profil-incomplet', 'blocked', 'statut-change', 'introuvable', 'jour-meme'];
+  const REASONS = ['deja-pris', 'trop-tard', 'prestation-indisponible', 'ferme', 'limite', 'profil-incomplet', 'blocked', 'statut-change', 'introuvable', 'jour-meme', 'absences'];
   const reasonOf = (e) => {
     const r = (e && e.details && e.details.reason) || (e && e.message) || '';
     if (REASONS.includes(r)) return r;
@@ -964,7 +964,19 @@ const BelleaGuest = (() => {
     try {
       const f = await BelleaGuest.saveProfile(D.firebase, p);
       const call = f.fnM.httpsCallable(f.fns, 'rdvReserver', { timeout: 30000 });
-      const res = (await call({ jour: st.day, slotId: st.slot.id, prestation: st.presta.nom, note: form.note.value.trim() })).data || {};
+      let res;
+      try {
+        res = (await call({ jour: st.day, slotId: st.slot.id, prestation: st.presta.nom, note: form.note.value.trim() })).data || {};
+      } catch (err) {
+        // Réponse perdue (réseau) : la demande a peut-être été enregistrée.
+        // On vérifie une fois avant d'afficher une erreur (le serveur accepte
+        // aussi qu'on renvoie la même demande sans la doubler).
+        if (!['network', 'internal'].includes(reasonOf(err))) throw err;
+        const snap = await f.fsM.getDoc(f.fsM.doc(f.db, 'rdvClient', f.user.uid)).catch(() => null);
+        const e = snap && snap.exists() ? (snap.data().items || {})[`${st.day}_${st.slot.id}`] : null;
+        if (!e || !['demande', 'confirme'].includes(e.statut)) throw err;
+        res = { slotId: st.slot.id, heure: e.heure, duree: e.duree };
+      }
       dropDispo();
       const item = { jour: st.day, slotId: res.slotId || st.slot.id, heure: res.heure || st.slot.h, duree: res.duree || st.presta.duree, prestation: st.presta.nom, prix: prix(st.presta), at: Date.now() };
       saveMine([...readMine().filter((x) => !(x.jour === item.jour && x.slotId === item.slotId)), item]);

@@ -296,7 +296,7 @@ async function loadRdv() {
         return { nom: String(p.nom || '').trim(), duree: Number(p.duree) || 30, description: String(p.description || '').trim(), prixMode, prix: prixMode === 'appel' ? 0 : prix };
       })
       .filter((p) => p.nom);
-    return { ouvert: c && c.ouvert !== false, prestations, preavisMin: Number(c && c.preavisMin) || 60, horizonJours: Number(c && c.horizonJours) || 45, institut: cleanInstitut(c && c.institut) };
+    return { actif: !(c && c.actif === false), ouvert: c && c.ouvert !== false, prestations, preavisMin: Number(c && c.preavisMin) || 60, horizonJours: Number(c && c.horizonJours) || 45, institut: cleanInstitut(c && c.institut) };
   };
   if (SAMPLE) return clean(JSON.parse(await readFile(path.join(ROOT, 'data/exemple-rdv.json'), 'utf8')));
   const key = SITE.firebase.apiKey;
@@ -326,7 +326,19 @@ async function loadRdv() {
 }
 /** Réservation en ligne ouverte avec au moins une prestation (fixé à la construction). */
 let RDV = null;
-const rdvOn = () => !!(RDV && RDV.ouvert && RDV.prestations.length);
+
+/**
+ * Institut de beauté masqué sur le site.
+ * true  : tout ce qui concerne l'institut est retiré (menu, pied de page,
+ *         encart de l'accueil, plan du site, fiche « BeautySalon ») ; l'adresse
+ *         /rendez-vous/ affiche seulement « page indisponible » (non indexée).
+ * false : le site suit le réglage de l'équipe (logiciel PC › Réglages ›
+ *         Institut), publié dans rdvPublic/catalogue.actif, à chaque
+ *         construction du site (envoi sur main, chaque lundi, ou à la demande).
+ */
+const INSTITUT_MASQUE = true;
+const institutVisible = () => !INSTITUT_MASQUE && !(RDV && RDV.actif === false);
+const rdvOn = () => institutVisible() && !!(RDV && RDV.ouvert && RDV.prestations.length);
 
 const eq = (field, value) => ({ fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { booleanValue: value } } });
 
@@ -823,6 +835,23 @@ function prestaCard(lang, p, i, tag = 'button') {
 function rdvPage(lang) {
   const t = T[lang];
   const R = t.rdv;
+  // Institut masqué : page neutre, sans rien sur l'institut, non indexée.
+  if (!institutVisible()) {
+    const ar = lang === 'ar';
+    const body = `<section class="page-head">
+  <div class="wrap">
+    <h1>${ar ? 'الصفحة غير متاحة' : 'Page indisponible'}</h1>
+    <p>${ar ? 'هذه الصفحة غير متاحة حاليًا.' : 'Cette page n’est pas disponible pour le moment.'}</p>
+  </div>
+</section>
+<section class="section" style="padding-top:0">
+  <div class="wrap">
+    <a class="btn btn-primary" href="${loc(lang, '/produits/')}">${ar ? 'تصفح المنتجات' : 'Voir les produits'}</a>
+    <a class="btn btn-ghost" href="${loc(lang, '/')}">${ar ? 'العودة إلى الرئيسية' : 'Retour à l’accueil'}</a>
+  </div>
+</section>`;
+    return layout({ lang, title: 'Bellea', description: '', path: '/rendez-vous/', current: '/rendez-vous/', body, noindex: true });
+  }
   const inst = (RDV && RDV.institut) || cleanInstitut(null);
   const title = R.title.replace('{ville}', inst.ville);
   const desc = R.desc.replace('{lieu}', villeWilaya(inst));
@@ -1420,7 +1449,13 @@ async function write(rel, content) {
 async function main() {
   const wilayas = await loadWilayas();
   RDV = await loadRdv();
-  console.log(rdvOn() ? `Rendez-vous : ${RDV.prestations.length} prestation(s) proposée(s).` : 'Rendez-vous : réservation en ligne fermée ou non publiée (la page renvoie vers l’app).');
+  console.log(
+    !institutVisible()
+      ? `Institut masqué sur le site (${INSTITUT_MASQUE ? 'INSTITUT_MASQUE = true dans scripts/build.mjs' : 'désactivé par l’équipe'}).`
+      : rdvOn()
+        ? `Rendez-vous : ${RDV.prestations.length} prestation(s) proposée(s).`
+        : 'Rendez-vous : réservation en ligne fermée ou non publiée (la page renvoie vers l’app).',
+  );
   const products = (await loadProducts())
     .map((p) => ({ ...p, nom: p.nom.replace(/ %/g, '\u00a0%') })) // « 7 % » ne se coupe jamais en fin de ligne
     .sort((a, b) => a.marque.localeCompare(b.marque, 'fr') || a.nom.localeCompare(b.nom, 'fr'));

@@ -117,7 +117,7 @@ async function loadFirestoreProducts() {
   const list = [
     ...soins.map((d) => ({
       id: d.id, type: 'soin',
-      nom: d.nomP, marque: d.marque, image: d.photoP,
+      nom: d.nomP, marque: d.marque, image: d.photoP, mini: d.photoMini, ...avisFields(d),
       prix: d.price, ancienPrix: d.oldPrice,
       effet: d.effetPrincipal, forme: d.forme, volume: d.VolumePoid, unite: d.unite,
       typeDePeau: d.TypeDePeau || [], points: d.fPoints,
@@ -126,7 +126,7 @@ async function loadFirestoreProducts() {
     })),
     ...parfums.map((d) => ({
       id: d.id, type: 'parfum',
-      nom: d.nomP, marque: d.marque, image: d.photoP,
+      nom: d.nomP, marque: d.marque, image: d.photoP, mini: d.photoMini, ...avisFields(d),
       prix: d.price, ancienPrix: d.oldPrice,
       version: d.VersionParfum, pourQui: d.pourQui, volume: d.VolumePoid, unite: d.unite,
       auMl: Array.isArray(d.FractValu) && d.FractValu.length > 0, points: d.fPoints,
@@ -153,6 +153,18 @@ function titreProduit(s) {
   }).join(' ');
 }
 
+/**
+ * Avis vérifiés publiés par l'équipe (logiciel PC), déjà sur la fiche
+ * produit : aucune lecture en plus. Voir firebase/functions/avis_rules.js.
+ */
+function avisFields(d) {
+  const nb = Number(d.avisNb) || 0;
+  const apercu = (Array.isArray(d.avisApercu) ? d.avisApercu : [])
+    .filter((a) => a && Number(a.note) >= 1 && Number(a.note) <= 5)
+    .map((a) => ({ nom: String(a.n || '').trim(), wilaya: String(a.w || '').trim(), note: Math.round(Number(a.note)), texte: String(a.t || '').trim(), photo: String(a.ph || ''), date: a.d || '' }));
+  return { avisNb: nb, avisMoy: nb > 0 ? Math.round(((Number(d.avisSomme) || 0) / nb) * 10) / 10 : 0, avis: apercu };
+}
+
 function normalize(list) {
   return list
     .filter((p) => p.nom && Number(p.prix) > 0)
@@ -161,6 +173,11 @@ function normalize(list) {
       nom: titreProduit(p.nom),
       marque: String(p.marque || '').trim(),
       image: p.image && /^(https?:\/\/|\/assets\/)/.test(p.image) ? p.image : FALLBACK_IMG,
+      // Miniature des listes (≈ 480 px, créée par le logiciel PC) : pages plus légères.
+      mini: p.mini && /^https:\/\//.test(p.mini) ? p.mini : '',
+      avisNb: Number(p.avisNb) || 0,
+      avisMoy: Number(p.avisMoy) || 0,
+      avis: Array.isArray(p.avis) ? p.avis : [],
       prix: Number(p.prix),
       ancienPrix: Number(p.ancienPrix) || 0,
       points: Number(p.points) || 0,
@@ -532,7 +549,7 @@ function subtitle(p) {
 function cardItem(p, lang) {
   return {
     k: p.type, id: p.id, n: fullName(p), b: p.marque, u: p.unite || '', v: p.volume || 0,
-    i: p.image.startsWith('/') ? BASE + p.image : p.image,
+    i: p.mini || (p.image.startsWith('/') ? BASE + p.image : p.image),
     url: BASE + loc(lang, productPath(p)), free: p.livraisonOfferte === true,
   };
 }
@@ -544,6 +561,32 @@ const shortName = (p) => {
 };
 const sellsWhole = (p) => p.vente === 'entier' || p.vente === 'les-deux';
 
+const noteText = (v, lang) => (lang === 'ar' ? v.toFixed(1) : v.toFixed(1).replace('.', ','));
+const ratingLabel = (p, lang) => (lang === 'ar' ? `${noteText(p.avisMoy, lang)} من 5، ${p.avisNb} تقييم` : `${noteText(p.avisMoy, lang)} sur 5, ${p.avisNb} avis`);
+const starsHtml = (n) => `<span class="stars" aria-hidden="true">${[1, 2, 3, 4, 5].map((i) => `<i class="${n >= i - 0.25 ? 'on' : n >= i - 0.75 ? 'half' : ''}">★</i>`).join('')}</span>`;
+
+/** Section « Avis clients » de la fiche (rien sans avis publié). */
+function reviewsHtml(p, lang) {
+  if (!p.avisNb) return '';
+  const ar = lang === 'ar';
+  const fmt = (d) => {
+    const t = Date.parse(d);
+    return Number.isFinite(t) ? new Date(t).toLocaleDateString(ar ? 'ar-DZ' : 'fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  };
+  const items = p.avis.map((a) => `<li class="review">
+      <div class="review-head">${starsHtml(a.note)}${a.date ? `<span class="review-date">${esc(fmt(a.date))}</span>` : ''}</div>
+      ${a.texte ? `<p dir="auto">${esc(a.texte)}</p>` : ''}
+      ${a.photo && /^https:\/\//.test(a.photo) ? `<img class="review-photo" src="${esc(a.photo)}" alt="" loading="lazy" width="96" height="96">` : ''}
+      <p class="review-who">${esc([a.nom, a.wilaya].filter(Boolean).join(' · '))} · ${ar ? 'شراء موثّق' : 'achat vérifié'}</p>
+    </li>`).join('\n');
+  return `<section class="reviews" id="avis" aria-labelledby="avis-h">
+    <h2 id="avis-h">${ar ? 'آراء الزبائن' : 'Avis clients'}</h2>
+    <p class="reviews-sum">${starsHtml(p.avisMoy)} <strong>${noteText(p.avisMoy, lang)}</strong> / 5 · ${ar ? `${p.avisNb} تقييم موثّق` : `${p.avisNb} avis vérifié${p.avisNb > 1 ? 's' : ''}`}</p>
+    ${items ? `<ul class="review-list" role="list">${items}</ul>` : ''}
+    <p class="reviews-note">${ar ? 'لا يمكن التقييم إلا بعد استلام الطلب من تطبيق Bellea.' : 'Seules les clientes livrées peuvent noter un produit, depuis l’application Bellea.'}</p>
+  </section>`;
+}
+
 function card(p, lang, eager = false) {
   const da = daFor(lang);
   const S = T[lang].shop;
@@ -554,9 +597,9 @@ function card(p, lang, eager = false) {
     : '';
   return `<article class="card" data-type="${p.type}" data-brand="${esc(p.marque)}" data-search="${esc(search)}" data-effet="${esc(p.effet || '')}" data-peau="${esc((p.typeDePeau || []).join('|'))}" data-promo="${promo ? 1 : 0}">
   <a class="card-link" href="${loc(lang, productPath(p))}">
-    <div class="card-img">${promo ? `<span class="card-flag">−${Math.round((1 - p.prix / p.ancienPrix) * 100)}%</span>` : ''}${p.livraisonOfferte ? `<span class="card-free">${S.freeBadge}</span>` : ''}<img src="${esc(p.image)}" alt="${esc(fullName(p))}"${eager ? '' : ' loading="lazy"'} width="300" height="300"></div>
+    <div class="card-img">${promo ? `<span class="card-flag">−${Math.round((1 - p.prix / p.ancienPrix) * 100)}%</span>` : ''}${p.livraisonOfferte ? `<span class="card-free">${S.freeBadge}</span>` : ''}<img src="${esc(p.mini || p.image)}" alt="${esc(fullName(p))}"${eager ? '' : ' loading="lazy"'} width="300" height="300"></div>
     <div class="card-body">
-      <span class="card-brand" dir="auto">${esc(p.marque)}</span>
+      <span class="card-brand" dir="auto">${esc(p.marque)}${p.avisNb > 0 ? ` <span class="card-rating" aria-label="${esc(ratingLabel(p, lang))}">★ ${noteText(p.avisMoy, lang)} <small>(${p.avisNb})</small></span>` : ''}</span>
       <span class="card-name" dir="auto">${esc(shortName(p))}</span>
       ${subtitle(p) ? `<span class="card-sub" dir="auto">${esc(subtitle(p))}</span>` : ''}
       <span class="card-price">${da(p.prix)}${promo ? ` <s>${da(p.ancienPrix)}</s>` : ''}</span>
@@ -1325,6 +1368,17 @@ function productPage(lang, p, all) {
     image: p.image.startsWith('http') ? p.image : SITE.url + p.image,
     description: p.description || undefined,
     offers: { '@type': 'Offer', price: String(p.prix), priceCurrency: 'DZD', availability: 'https://schema.org/InStock', url: SITE.url + loc(lang, url) },
+    // Avis vérifiés : étoiles possibles dans les résultats Google.
+    ...(p.avisNb > 0 ? {
+      aggregateRating: { '@type': 'AggregateRating', ratingValue: String(p.avisMoy), reviewCount: String(p.avisNb), bestRating: '5', worstRating: '1' },
+      review: p.avis.filter((a) => a.texte).slice(0, 5).map((a) => ({
+        '@type': 'Review',
+        author: { '@type': 'Person', name: a.nom || 'Cliente Bellea' },
+        reviewRating: { '@type': 'Rating', ratingValue: String(a.note), bestRating: '5', worstRating: '1' },
+        reviewBody: a.texte,
+        ...(Date.parse(a.date) ? { datePublished: new Date(Date.parse(a.date)).toISOString().slice(0, 10) } : {}),
+      })),
+    } : {}),
   })}</script>`;
   const text = [[P.sections[0], p.description], [P.sections[1], p.utilisation], [P.sections[2], p.ingredient]]
     .filter(([, x]) => x && x.trim())
@@ -1341,11 +1395,13 @@ function productPage(lang, p, all) {
     <div>
       <p class="product-brand" dir="auto">${esc(p.marque)}</p>
       <h1 dir="auto">${esc(p.nom)}</h1>
+      ${p.avisNb > 0 ? `<a class="rating-line" href="#avis">${starsHtml(p.avisMoy)} <strong>${noteText(p.avisMoy, lang)}</strong> · ${lang === 'ar' ? `${p.avisNb} تقييم` : `${p.avisNb} avis`}</a>` : ''}
       ${tags.filter(Boolean).length ? `<div class="tags">${tags.filter(Boolean).map((x) => `<span class="tag" dir="auto">${esc(x)}</span>`).join('')}</div>` : ''}
       <p class="price" id="price-main">${da(p.prix)}${promo ? ` <s>${da(p.ancienPrix)}</s>` : ''}</p>
       ${p.points > 0 ? `<p class="points">${icon.star}${P.points(Math.round(p.points))}</p>` : ''}
       ${buyBox(lang, p, appLink)}
       ${text ? `<div class="product-text">${text}</div>` : ''}
+      ${reviewsHtml(p, lang)}
       <div class="ask">${icon.chat}<div><strong>${P.askT}</strong><p>${P.askD}</p></div></div>
     </div>
   </article>

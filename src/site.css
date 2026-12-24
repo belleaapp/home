@@ -1055,3 +1055,25 @@ html[dir="rtl"] .mm-credit { right: auto; left: 4px; }
   .stepper button { width: 38px; }
   .stepper input { width: 32px; }
 }
+
+/* --- Avis clients vérifiés --- */
+.card-rating { float: inline-end; text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--ink, #2b2621); }
+.card-rating small { font-weight: 500; color: var(--muted); font-size: .9em; }
+.stars { display: inline-flex; gap: 1px; color: #d9d2c7; letter-spacing: 0; }
+.stars i { font-style: normal; }
+.stars i.on { color: #c4a06a; }
+.stars i.half { background: linear-gradient(90deg, #c4a06a 50%, #d9d2c7 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+html[dir="rtl"] .stars i.half { background: linear-gradient(270deg, #c4a06a 50%, #d9d2c7 50%); -webkit-background-clip: text; background-clip: text; }
+.rating-line { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 8px; color: inherit; text-decoration: none; font-size: .95rem; }
+.rating-line:hover { text-decoration: underline; }
+.reviews { margin: 28px 0 8px; }
+.reviews h2 { margin-bottom: 6px; }
+.reviews-sum { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; }
+.reviews-sum .stars { font-size: 1.15rem; }
+.review-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.review { border: 1px solid var(--line, #eeeae3); border-radius: 12px; padding: 12px 14px; background: #fff; }
+.review-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.review-date, .review-who, .reviews-note { color: var(--muted); font-size: .85rem; }
+.review p { margin: 6px 0 0; }
+.review-photo { display: block; margin-top: 8px; width: 96px; height: 96px; object-fit: cover; border-radius: 8px; }
+.reviews-note { margin-top: 10px; }
